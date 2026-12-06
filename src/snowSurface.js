@@ -1,0 +1,276 @@
+/** Максимальная толщина снежного покрова по умолчанию, px. */
+const DEFAULT_MAX_HEIGHT = 48;
+
+/** Разброс бугорка, который оставляет снежинка (сигма), px: чем шире, тем плавнее барханы. */
+const DEPOSIT_SIGMA = 8;
+
+/** Высота бугорка на 1 px радиуса снежинки, px. */
+const DEPOSIT_GAIN = 1.5;
+
+/** Насколько сильнее высокий снег ловит новый: так случайные бугорки перерастают в барханы. */
+const DEPOSIT_FEEDBACK = 4;
+
+/** Во сколько раз таяние сильнее среднего прихода снега: больше 1 — тонкий снег и промежутки между барханами тают. */
+const MELT_BALANCE = 1.5;
+
+/** Постоянная времени сглаживания прихода снега, с. */
+const INFLOW_TAU_SECONDS = 5;
+
+/** За сколько секунд после остановки снега растает самый высокий бархан. */
+const FINISH_MELT_SECONDS = 30;
+
+/** Затемнение покрова у земли: даёт барханам объём. */
+const DEPTH_ALPHA = 0.12;
+
+/** Площадь бугорка единичной высоты, px²: переводит объём снежинок в среднюю толщину покрова. */
+const DEPOSIT_UNIT_AREA = (DEPOSIT_SIGMA * Math.sqrt(2 * Math.PI));
+
+/** Дальность бугорка от центра, колонок: 2.5 сигмы, дальше вклад незаметен. */
+const DEPOSIT_SPREAD = Math.ceil(DEPOSIT_SIGMA * 2.5);
+
+/**
+ * Интерфейс настроек оседания снега.
+ *
+ * @typedef {Object} SettleParams
+ * @property {number} [maxHeight] Максимальная толщина покрова, px: выше снег не растёт, чтобы не закрывать контент. По умолчанию 48.
+ * @property {number} [meltRate] Скорость таяния покрова, px/с. По умолчанию подбирается сама — пропорционально интенсивности
+ * снегопада, поэтому на любой плотности снега остаются отдельные барханы, а не сплошная полоса.
+ */
+
+/**
+ * Интерфейс снежного покрова, на который оседают снежинки.
+ *
+ * @typedef {Object} SnowSurface
+ * @property {(x: number) => number} getHeight Толщина покрова в колонке x, px.
+ * @property {(x: number, size: number) => void} deposit Снежинка радиусом size осела в колонке x: оставить на покрове бугорок.
+ * @property {(params: SettleParams) => void} update Заменить настройки оседания (не заданные — по умолчанию).
+ * @property {(deltaSeconds: number, isFinishing: boolean) => void} melt Растаять за deltaSeconds; когда снег закончился (isFinishing), покров тает быстрее.
+ * @property {(context: CanvasRenderingContext2D, width: number, height: number, color: string) => void} render Нарисовать покров вдоль нижнего края слоя.
+ * @property {() => boolean} isEmpty Есть ли на покрове снег.
+ * @property {(width: number) => void} resize Подогнать покров под новую ширину экрана, сохранив осевший снег.
+ */
+
+/**
+ * Создать снежный покров: столбики снега по всей ширине экрана, растущие от долетевших снежинок
+ * и тающие со временем. Бугорки от посадок перерастают в «барханы», а таяние не даёт им закрыть контент.
+ *
+ * @example
+ * const surface = createSnowSurface(window.innerWidth, {maxHeight: 40});
+ * surface.deposit(200, 3);    // снежинка радиусом 3 px осела в колонке 200
+ * surface.melt(1 / 60, false); // прошёл кадр
+ *
+ * @param {number} width Ширина покрова, px.
+ * @param {SettleParams} [params]
+ *
+ * @returns {SnowSurface}
+ */
+export const createSnowSurface = (width, params = {}) => {
+	/** Максимальная толщина покрова, px. */
+	let maxHeight = Math.max(0, (params.maxHeight ?? DEFAULT_MAX_HEIGHT));
+
+	/** Скорость таяния, px/с; null — подбирается по интенсивности снегопада. */
+	let meltRate = (undefined === params.meltRate ? null : Math.max(0, params.meltRate));
+
+	/** Толщина снега по колонкам, px. */
+	let heights = new Float32Array(Math.max(1, Math.round(width)));
+
+	/** Сглаженный приход снега на колонку, px/с. */
+	let inflow = 0;
+
+	/** Площадь снега, осевшая с последнего таяния, px². */
+	let pendingArea = 0;
+
+	/**
+	 * Затемнение у земли для объёма; null — строится заново при смене размера или настроек.
+	 *
+	 * @type {CanvasGradient|null}
+	 */
+	let depthGradient = null;
+
+	/** Высота слоя, для которой построено затемнение, px. */
+	let depthGradientHeight = -1;
+
+	/**
+	 * Номер колонки по координате: за краями экрана берётся крайняя колонка.
+	 *
+	 * @param {number} x
+	 *
+	 * @returns {number}
+	 */
+	const getColumn = (x) => {
+		return Math.min((heights.length - 1), Math.max(0, Math.round(x)));
+	};
+
+	/**
+	 * Толщина покрова в колонке x.
+	 *
+	 * @param {number} x
+	 *
+	 * @returns {number}
+	 */
+	const getHeight = (x) => {
+		return heights[getColumn(x)];
+	};
+
+	/**
+	 * Оставить бугорок от снежинки: высокий снег ловит новый сильнее, у максимума — места для нового меньше.
+	 *
+	 * @param {number} x
+	 * @param {number} size
+	 */
+	const deposit = (x, size) => {
+		if (0 >= maxHeight) {
+			return;
+		}
+
+		const center    = getColumn(x);
+		const feedback  = (DEPOSIT_FEEDBACK * (heights[center] / maxHeight));
+		const amplitude = (size * DEPOSIT_GAIN * (1 + feedback));
+		const from      = Math.max(0, (center - DEPOSIT_SPREAD));
+		const to        = Math.min((heights.length - 1), (center + DEPOSIT_SPREAD));
+
+		// Приход считаем без обратной связи — по «чистому» объёму снежинки, иначе барханы задушат таянием сами себя
+		pendingArea += (size * DEPOSIT_GAIN * DEPOSIT_UNIT_AREA);
+
+		for (let column = from; column <= to; column++) {
+			const distance = ((column - center) / DEPOSIT_SIGMA);
+			const room     = Math.max(0, (1 - (heights[column] / maxHeight)));
+
+			heights[column] = Math.min(maxHeight, (heights[column] + (amplitude * Math.exp((-0.5 * distance * distance)) * room)));
+		}
+	};
+
+	/**
+	 * Заменить настройки оседания.
+	 *
+	 * @param {SettleParams} newParams
+	 */
+	const update = (newParams) => {
+		maxHeight           = Math.max(0, (newParams.maxHeight ?? DEFAULT_MAX_HEIGHT));
+		meltRate            = (undefined === newParams.meltRate ? null : Math.max(0, newParams.meltRate));
+		depthGradient       = null;
+		depthGradientHeight = -1;
+	};
+
+	/**
+	 * Растаять за прошедшее время; после остановки снега — так, чтобы самый высокий бархан исчез за FINISH_MELT_SECONDS.
+	 *
+	 * @param {number} deltaSeconds
+	 * @param {boolean} isFinishing
+	 */
+	const melt = (deltaSeconds, isFinishing) => {
+		if (0 >= deltaSeconds) {
+			return;
+		}
+
+		// Приводим накопленную площадь к толщине в секунду и сглаживаем, чтобы таяние не дёргалось от каждой посадки
+		const inflowNow = (pendingArea / deltaSeconds / heights.length);
+		const smoothing = (1 - Math.exp((-deltaSeconds / INFLOW_TAU_SECONDS)));
+
+		pendingArea = 0;
+		inflow += ((inflowNow - inflow) * smoothing);
+
+		const baseRate = (null === meltRate ? (MELT_BALANCE * inflow) : meltRate);
+		const amount   = ((isFinishing ? Math.max(baseRate, (maxHeight / FINISH_MELT_SECONDS)) : baseRate) * deltaSeconds);
+
+		for (const column of heights.keys()) {
+			if (0 < heights[column]) {
+				heights[column] = Math.max(0, (heights[column] - amount));
+			}
+		}
+	};
+
+	/**
+	 * Есть ли на покрове снег.
+	 *
+	 * @returns {boolean}
+	 */
+	const isEmpty = () => {
+		for (const height of heights) {
+			if (0 < height) {
+				return false;
+			}
+		}
+
+		return true;
+	};
+
+	/**
+	 * Построить затемнение у земли под текущую высоту слоя.
+	 *
+	 * @param {CanvasRenderingContext2D} context
+	 * @param {number} height
+	 *
+	 * @returns {CanvasGradient}
+	 */
+	const ensureDepthGradient = (context, height) => {
+		if (null === depthGradient || height !== depthGradientHeight) {
+			depthGradient       = context.createLinearGradient(0, (height - maxHeight), 0, height);
+			depthGradientHeight = height;
+
+			depthGradient.addColorStop(0, 'rgba(0, 0, 0, 0)');
+			depthGradient.addColorStop(1, `rgba(0, 0, 0, ${DEPTH_ALPHA})`);
+		}
+
+		return depthGradient;
+	};
+
+	/**
+	 * Нарисовать покров вдоль нижнего края слоя: контур по толщинам, заливка цветом снега и лёгкое затемнение у земли.
+	 *
+	 * @param {CanvasRenderingContext2D} context
+	 * @param {number} width
+	 * @param {number} height
+	 * @param {string} color
+	 */
+	const render = (context, width, height, color) => {
+		if (isEmpty()) {
+			return;
+		}
+
+		context.globalAlpha = 1;
+		context.beginPath();
+		context.moveTo((-1), height);
+		context.lineTo((-1), (height - heights[0]));
+
+		for (let column = 1; column < heights.length; column++) {
+			context.lineTo(column, (height - heights[column]));
+		}
+
+		context.lineTo((width + 1), height);
+		context.closePath();
+		context.fillStyle = color;
+		context.fill();
+		context.fillStyle = ensureDepthGradient(context, height);
+		context.fill();
+	};
+
+	/**
+	 * Подогнать покров под новую ширину, пересчитав толщины по колонкам.
+	 *
+	 * @param {number} newWidth
+	 */
+	const resize = (newWidth) => {
+		const next = new Float32Array(Math.max(1, Math.round(newWidth)));
+
+		for (let column = 0; column < next.length; column++) {
+			const sourceX = ((column * (heights.length - 1)) / Math.max(1, (next.length - 1)));
+
+			next[column] = heights[getColumn(sourceX)];
+		}
+
+		heights              = next;
+		depthGradient       = null;
+		depthGradientHeight = -1;
+	};
+
+	return {
+		getHeight,
+		deposit,
+		update,
+		melt,
+		render,
+		isEmpty,
+		resize,
+	};
+};

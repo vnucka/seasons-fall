@@ -1,0 +1,223 @@
+<!doctype html>
+<html lang="ru">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<title>seasons-fall - формы тополиного пуха</title>
+	<style>
+		body {
+			margin: 0;
+			background: #0f172a;
+			font: 14px/1.4 system-ui, sans-serif;
+		}
+
+		canvas {
+			display: block;
+			width: 1440px;
+			max-width: 100%;
+			height: auto;
+			margin: 0 auto;
+		}
+	</style>
+</head>
+<body>
+<!-- Картина форм пушинок: колонка на форму - крупно, средне, в размерах по умолчанию, в поворотах; внизу - в полёте, как в слое пуха. -->
+<!-- Рисует тем же кодом, что слой осадков: глобальная сборка dist/seasons-fall.global.js (npm run build). -->
+<canvas id="canvas"></canvas>
+<script src="../dist/seasons-fall.global.js"></script>
+<script>
+	(function () {
+		'use strict';
+
+		var kind      = SeasonsFall.fluffFallKind;
+		var palette   = [SeasonsFall.FLUFF_DEFAULTS.color];
+		var shapes    = SeasonsFall.FLUFF_SHAPES;
+		var names     = {tuft: 'кисточка - хохолок веером от семечка', curl: 'растрёпа - взъерошенные волоски во все стороны'};
+		var sizes     = [8, 11, 14, 18];
+		var rotations = [0, 0.8, 1.57, 2.4, 5.2];
+
+		// Набор слоя: у каждой формы три семени - три разные пушинки, всего шесть картинок (спрайтов)
+		var seeds       = 3;
+		var spriteCount = (seeds * shapes.length);
+
+		var canvas  = document.getElementById('canvas');
+		var context = canvas.getContext('2d');
+		var dpr     = (window.devicePixelRatio || 1);
+		var width   = 1440;
+		var height  = 1080;
+
+		// Полоса «в полёте» внизу - на фоне страницы-примера; над ней - тёмный лист с формами
+		var bandTop = 760;
+
+		var bandHeight = (height - bandTop);
+		var column     = (width / shapes.length);
+		var wind       = kind.defaults.wind;
+
+		// Плотность пикселей - как у слоя с pixelRatio: 2: волоски мелких пушинок не мылятся на Retina
+		canvas.width  = Math.round(width * dpr);
+		canvas.height = Math.round(height * dpr);
+		context.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+		/** Пушинка статичной картины: тот же спрайт, что летит в слое, - форма и семя задают номер картинки в наборе. */
+		var fluff = function (x, y, size, shape, seed, rotation) {
+			var index = (shapes.indexOf(shape) + ((seed - 1) * shapes.length));
+
+			return {x: x, y: y, radius: (size / 2), rotation: (rotation || 0), opacity: 1, colorIndex: 0, spritePick: ((index + 0.5) / spriteCount)};
+		};
+
+		/** Нарисовать пушинки - как их рисует слой. */
+		var render = function (particles) {
+			kind.renderParticles(context, particles, palette, dpr);
+			context.globalAlpha = 1;
+		};
+
+		/** Подпись под рядом. */
+		var caption = function (x, y, text) {
+			context.fillStyle = '#94a3b8';
+			context.font      = '12px system-ui, sans-serif';
+			context.fillText(text, x, y);
+		};
+
+		// Лист: пух белый, поэтому обе страницы силуэтов - на тёмном
+		context.fillStyle = '#1e293b';
+		context.fillRect(0, 0, width, bandTop);
+
+		// Заголовок
+		context.textAlign = 'left';
+		context.fillStyle = '#ffffff';
+		context.font      = 'bold 20px system-ui, sans-serif';
+		context.fillText('Формы тополиного пуха', 24, 36);
+		context.fillStyle = '#94a3b8';
+		context.font      = '13px system-ui, sans-serif';
+		context.fillText('Крупно, в среднем размере, в размерах по умолчанию и в поворотах; внизу - в полёте, как в слое пуха', 24, 58);
+
+		context.textAlign = 'center';
+
+		shapes.forEach(function (shape, index) {
+			var centerX = (column / 2) + (index * column);
+
+			// Заголовок колонки: идентификатор формы и её описание
+			context.fillStyle = '#ffffff';
+			context.font      = 'bold 17px system-ui, sans-serif';
+			context.fillText(shape, centerX, 112);
+			context.fillStyle = '#94a3b8';
+			context.font      = '13px system-ui, sans-serif';
+			context.fillText(names[shape], centerX, 134);
+
+			// Крупно - 90 px: форма случайна, поэтому все три семени набора и ещё два повтором
+			render([1, 2, 3, 1, 2].map(function (seed, sampleIndex) {
+				return fluff((centerX + ((sampleIndex - 2) * 120)), 262, 90, shape, seed);
+			}));
+			caption(centerX, 388, '90 px');
+
+			// Средний - 40 px
+			render([1, 2, 3, 1, 2, 3, 1, 2, 3].map(function (seed, sampleIndex) {
+				return fluff((centerX + ((sampleIndex - 4) * 70)), 457, 40, shape, seed);
+			}));
+			caption(centerX, 528, '40 px');
+
+			// Размеры по умолчанию: 8, 11, 14, 18 px; у 18 - рамка size × size (пушинка рисуется квадратом), чтобы видеть габарит
+			sizes.forEach(function (size, sizeIndex) {
+				var x = (centerX - 165) + (sizeIndex * 110);
+
+				if (18 === size) {
+					context.strokeStyle = 'rgba(148, 163, 184, 0.4)';
+					context.lineWidth   = 1;
+					context.strokeRect((x - 9.5), (580 - 9.5), 19, 19);
+				}
+
+				render([fluff(x, 580, size, shape, 1)]);
+				caption(x, 622, String(size));
+			});
+
+			// Повороты при 18 px - второе семя
+			render(rotations.map(function (rotation, poseIndex) {
+				return fluff((centerX - 180) + (poseIndex * 90), 690, 18, shape, 2, rotation);
+			}));
+			caption(centerX, 730, 'повороты при 18 px');
+		});
+
+		/**
+		 * Полоса «в полёте»: в каждой колонке летят пушинки её формы - тем же движением, что в слое осадков:
+		 * размеры, скорости, раскачивание и вращение по умолчанию, ветер по умолчанию; за края колонки пушинки заворачиваются.
+		 */
+		var flights = shapes.map(function (shape, index) {
+			var shapeIndex = shapes.indexOf(shape);
+
+			// Плотность слоя: сколько пушинок приходится на площадь колонки - тот же расчёт, что делает слой;
+			// здесь вдвое плотнее, чтобы в короткой полосе было на что смотреть
+			var density = kind.density;
+			var count   = (2 * Math.round(Math.min(density.maxCount, Math.max(density.minCount, ((column * bandHeight) / density.particleArea)))));
+
+			// Пушинки распределены по всей полосе сразу - как статичный узор слоя без анимации
+			var particles = Array.from({length: count}, function () {
+				var particle = kind.createParticle(column, bandHeight, {}, true);
+
+				// В колонке летит только её форма: картинка из набора - случайно одно из трёх семян формы
+				particle.spritePick = ((shapeIndex + (shapes.length * Math.floor(Math.random() * seeds)) + 0.5) / spriteCount);
+
+				return particle;
+			});
+
+			return {left: (index * column), particles: particles};
+		});
+
+		/** Нарисовать полосу «в полёте»: фон страницы-примера, заголовок и пушинки. */
+		var drawBand = function () {
+			context.globalAlpha = 1;
+			context.fillStyle   = '#1d6fd1';
+			context.fillRect(0, bandTop, width, bandHeight);
+			context.fillStyle   = '#ffffff';
+			context.font        = 'bold 15px system-ui, sans-serif';
+			context.fillText('В полёте - как в слое пуха: размеры ' + kind.defaults.minSize + '–' + kind.defaults.maxSize + ' px, скорости и ветер ' + wind + ' px/с по умолчанию', (width / 2), (bandTop + 28));
+
+			// Полоса обрезана по своим краям: пушинка, заходящая сверху, появляется из-за края полосы, а не из-за края листа
+			context.save();
+			context.beginPath();
+			context.rect(0, bandTop, width, bandHeight);
+			context.clip();
+
+			flights.forEach(function (flight) {
+				context.save();
+				context.translate(flight.left, bandTop);
+				render(flight.particles);
+				context.restore();
+			});
+
+			context.restore();
+		};
+
+		if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+			// Как и слой: без анимации показываем статичный узор
+			drawBand();
+
+			return;
+		}
+
+		var lastTime = null;
+
+		/**
+		 * Кадр анимации: сместить пушинки на прошедшее время и перерисовать полосу.
+		 *
+		 * @param {number} now
+		 */
+		var frame = function (now) {
+			var deltaSeconds = (null === lastTime ? 0 : Math.min((now - lastTime) / 1000, 0.05));
+
+			lastTime = now;
+
+			flights.forEach(function (flight) {
+				flight.particles.forEach(function (particle) {
+					kind.moveParticle(particle, deltaSeconds, wind, column, bandHeight, true, null);
+				});
+			});
+
+			drawBand();
+			requestAnimationFrame(frame);
+		};
+
+		requestAnimationFrame(frame);
+	})();
+</script>
+</body>
+</html>

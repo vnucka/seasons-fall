@@ -1,0 +1,86 @@
+{
+	"name": "seasons-fall",
+	"version": "1.0.0",
+	"description": "Сезонные осадки на canvas - снег, осенние листья и тополиный пух: чистый JS (ESM) без зависимостей для любого приложения; адаптер для Vue 3 - отдельный пакет seasons-fall-vue",
+	"author": {
+		"name": "Александр Галюк",
+		"url": "https://github.com/vnucka"
+	},
+	"keywords": [
+		"snow",
+		"snowfall",
+		"leaves",
+		"leaf",
+		"autumn",
+		"fluff",
+		"poplar",
+		"summer",
+		"seeds",
+		"fall",
+		"seasons",
+		"canvas",
+		"winter",
+		"new-year"
+	],
+	"license": "MIT",
+	"homepage": "https://github.com/vnucka/seasons-fall#readme",
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/vnucka/seasons-fall.git"
+	},
+	"bugs": "https://github.com/vnucka/seasons-fall/issues",
+	"type": "module",
+	"main": "./dist/seasons-fall.cjs",
+	"module": "./src/index.js",
+	"types": "./types/index.d.ts",
+	"exports": {
+		".": {
+			"types": "./types/index.d.ts",
+			"import": "./src/index.js",
+			"require": "./dist/seasons-fall.cjs",
+			"default": "./src/index.js"
+		},
+		"./snow-fall": {
+			"types": "./types/snowFall.d.ts",
+			"import": "./src/snowFall.js",
+			"default": "./src/snowFall.js"
+		},
+		"./leaves-fall": {
+			"types": "./types/leavesFall.d.ts",
+			"import": "./src/leavesFall.js",
+			"default": "./src/leavesFall.js"
+		},
+		"./fluff-fall": {
+			"types": "./types/fluffFall.d.ts",
+			"import": "./src/fluffFall.js",
+			"default": "./src/fluffFall.js"
+		},
+		"./package.json": "./package.json"
+	},
+	"unpkg": "./dist/seasons-fall.global.js",
+	"jsdelivr": "./dist/seasons-fall.global.js",
+	"files": [
+		"src",
+		"dist",
+		"types"
+	],
+	"sideEffects": false,
+	"engines": {
+		"node": ">=18"
+	},
+	"scripts": {
+		"pretest": "npm run build:dist",
+		"test": "vitest run",
+		"test:watch": "vitest",
+		"check": "tsc -p tsconfig.json && tsc -p tsconfig.types.json",
+		"build": "npm run build:dist",
+		"build:dist": "node scripts/build.mjs",
+		"prepublishOnly": "npm run check && npm test"
+	},
+	"devDependencies": {
+		"esbuild": "0.28.2",
+		"happy-dom": "20.14.5",
+		"typescript": "5.9.3",
+		"vitest": "4.1.11"
+	}
+}

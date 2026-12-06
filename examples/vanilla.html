@@ -1,0 +1,366 @@
+<!doctype html>
+<html lang="ru">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<title>seasons-fall — снег, листья и пух без фреймворка</title>
+	<style>
+		body {
+			margin: 0;
+			min-height: 100vh;
+			font: 16px/1.5 system-ui, sans-serif;
+			color: #1f2933;
+			background: linear-gradient(180deg, #0b3d91 0%, #1d6fd1 100%);
+		}
+
+		main {
+			max-width: 720px;
+			margin: 0 auto;
+			padding: 48px 24px;
+		}
+
+		h1 {
+			margin: 0 0 8px;
+			color: #fff;
+		}
+
+		h2 {
+			margin: 0 0 8px;
+			font-size: 18px;
+			color: #fff;
+		}
+
+		p {
+			margin: 0 0 24px;
+			color: #dbeafe;
+		}
+
+		code {
+			padding: 2px 6px;
+			border-radius: 4px;
+			background: rgba(255, 255, 255, 0.15);
+			color: #fff;
+		}
+
+		section {
+			margin: 0 0 24px;
+			padding: 16px;
+			border: 1px solid rgba(255, 255, 255, 0.25);
+			border-radius: 12px;
+		}
+
+		.controls {
+			display: flex;
+			flex-wrap: wrap;
+			gap: 12px;
+			align-items: center;
+		}
+
+		.controls + .controls {
+			margin-top: 12px;
+		}
+
+		button {
+			padding: 8px 16px;
+			border: 2px solid #fff;
+			border-radius: 8px;
+			font: inherit;
+			color: #fff;
+			background: transparent;
+			cursor: pointer;
+		}
+
+		button.is-active {
+			color: #0b3d91;
+			background: #fff;
+		}
+
+		label {
+			display: flex;
+			gap: 8px;
+			align-items: center;
+			color: #fff;
+		}
+
+		/* Значение ползунка: ширина не зависит от числа («1» и «0.25» занимают одинаково), чтобы подпись не прыгала */
+		label > span {
+			display: inline-block;
+			min-width: 4ch;
+			text-align: right;
+			font-variant-numeric: tabular-nums;
+		}
+
+		/* Значение ветра: чуть шире — когда ветер «гуляет», здесь показывается диапазон «-80…80» */
+		label > span.wind-value {
+			min-width: 7ch;
+		}
+
+		/* Ползунок ветра отключён, пока ветер «гуляет» сам */
+		input[type="range"]:disabled {
+			opacity: 0.4;
+			cursor: not-allowed;
+		}
+
+		select {
+			padding: 6px 12px;
+			border: 2px solid #fff;
+			border-radius: 8px;
+			font: inherit;
+			color: #1f2933;
+			background: #fff;
+			cursor: pointer;
+		}
+	</style>
+</head>
+<body>
+	<main>
+		<h1>Снег, листья и пух без фреймворка</h1>
+		<p>Глобальная сборка <code>dist/seasons-fall.global.js</code>: один тег <code>&lt;script&gt;</code>, глобал <code>SeasonsFall</code>, никаких зависимостей. Виды независимы — могут идти одновременно.</p>
+
+		<section>
+			<h2>Снег</h2>
+			<div class="controls">
+				<button id="snow-toggle" type="button">Снег</button>
+				<button id="snow-timed" type="button">Снег на 10 секунд</button>
+				<label><input id="snow-settle" type="checkbox"> Оседает «барханами»</label>
+			</div>
+			<div class="controls">
+				<label>Скорость
+					<input id="snow-speed" type="range" min="0.25" max="3" step="0.25" value="1">
+					<span id="snow-speed-value">1</span>&times;
+				</label>
+				<label>Ветер
+					<input id="snow-wind" type="range" min="-80" max="80" step="5" value="15">
+					<span id="snow-wind-value" class="wind-value">15</span> px/с
+				</label>
+				<label><input id="snow-wind-random" type="checkbox"> Случайный ветер</label>
+			</div>
+		</section>
+
+		<section>
+			<h2>Листья</h2>
+			<div class="controls">
+				<button id="leaves-toggle" type="button">Листья</button>
+				<button id="leaves-timed" type="button">Листья на 10 секунд</button>
+				<label><input id="leaves-settle" type="checkbox"> Оседают ковром</label>
+				<label>Силуэты
+					<select id="leaves-shapes">
+						<option value="">Все четыре</option>
+						<option value="oval">Округлый</option>
+						<option value="maple">Клён</option>
+						<option value="oak">Дуб</option>
+						<option value="birch">Берёза</option>
+					</select>
+				</label>
+			</div>
+			<div class="controls">
+				<label>Скорость
+					<input id="leaves-speed" type="range" min="0.25" max="3" step="0.25" value="1">
+					<span id="leaves-speed-value">1</span>&times;
+				</label>
+				<label>Ветер
+					<input id="leaves-wind" type="range" min="-80" max="80" step="5" value="25">
+					<span id="leaves-wind-value" class="wind-value">25</span> px/с
+				</label>
+				<label><input id="leaves-wind-random" type="checkbox"> Случайный ветер</label>
+			</div>
+		</section>
+
+		<section>
+			<h2>Пух</h2>
+			<div class="controls">
+				<button id="fluff-toggle" type="button">Пух</button>
+				<button id="fluff-timed" type="button">Пух на 10 секунд</button>
+				<label><input id="fluff-settle" type="checkbox"> Оседает ковром</label>
+			</div>
+			<div class="controls">
+				<label>Скорость
+					<input id="fluff-speed" type="range" min="0.25" max="3" step="0.25" value="1">
+					<span id="fluff-speed-value">1</span>&times;
+				</label>
+				<label>Ветер
+					<input id="fluff-wind" type="range" min="-80" max="80" step="5" value="20">
+					<span id="fluff-wind-value" class="wind-value">20</span> px/с
+				</label>
+				<label><input id="fluff-wind-random" type="checkbox"> Случайный ветер</label>
+			</div>
+		</section>
+
+		<section>
+			<h2>Производительность</h2>
+			<p>Общая для всех трёх слоёв: применяется на лету через <code>update()</code>. Плотность пикселей 2 даёт Retina-чёткость за квадратичный рост памяти под canvas; 120 кадров в секунду заметны только на экранах 120 Гц, а меньший предел экономит процессор. Движение от предела кадров не меняется.</p>
+			<div class="controls">
+				<label>Плотность пикселей
+					<select id="pixel-ratio">
+						<option value="1" selected>1 — CSS-пиксели</option>
+						<option value="1.5">1.5</option>
+						<option value="2">2 — Retina</option>
+					</select>
+				</label>
+				<label>Кадров в секунду
+					<select id="fps">
+						<option value="30">30</option>
+						<option value="60" selected>60</option>
+						<option value="120">120</option>
+					</select>
+				</label>
+			</div>
+		</section>
+	</main>
+
+	<script src="../dist/seasons-fall.global.js"></script>
+	<script>
+		(function () {
+			'use strict';
+
+			/**
+			 * Связать контроллер осадков с его кнопками: постоянный режим, режим «на время», оседание, скорость и ветер.
+			 * Правила те же: режимы взаимоисключающие, любое выключение мягкое — хвост долетает.
+			 *
+			 * @param {object} fall Контроллер из createSnowFall(), createLeavesFall() или createFluffFall().
+			 * @param {object} elements Кнопки и поля вида.
+			 */
+			var wireControls = function (fall, elements) {
+				// Таймер поверх слоя: сам запускает неидущие осадки и завершает их через заданное время
+				var timed = SeasonsFall.createTimedFall(fall, {
+					onFinish: function () {
+						// Время истекло — кнопка гаснет, а оставшиеся частицы улетают вниз
+						elements.timed.classList.remove('is-active');
+					},
+				});
+
+				var isEnabled = false;
+
+				/** Постоянный режим: включение прерывает осадки на время, выключение мягкое. */
+				var setEnabled = function (next) {
+					isEnabled = next;
+
+					if (isEnabled) {
+						if (timed.isRunning()) {
+							timed.cancel();
+							elements.timed.classList.remove('is-active');
+						}
+
+						fall.start();
+					}
+					else {
+						fall.finish();
+					}
+
+					elements.toggle.classList.toggle('is-active', isEnabled);
+				};
+
+				elements.toggle.addEventListener('click', function () {
+					setEnabled(!isEnabled);
+				});
+
+				elements.timed.addEventListener('click', function () {
+					if (timed.isRunning()) {
+						// Повторный клик прерывает осадки на время
+						timed.cancel();
+						fall.finish();
+					}
+					else {
+						setEnabled(false);
+						timed.start(10);
+					}
+
+					elements.timed.classList.toggle('is-active', timed.isRunning());
+				});
+
+				elements.settle.addEventListener('change', function () {
+					fall.update({settle: elements.settle.checked});
+				});
+
+				elements.speed.addEventListener('input', function () {
+					elements.speedValue.textContent = elements.speed.value;
+					fall.update({speedMultiplier: Number(elements.speed.value)});
+				});
+
+				/**
+				 * Применить ветер: сила с ползунка либо, если включён «случайный ветер», диапазон от нижнего края
+				 * ползунка до верхнего — ветер «гуляет» по нему сам, то усиливаясь, то стихая и меняя направление.
+				 */
+				var applyWind = function () {
+					var isRandom = elements.windRandom.checked;
+
+					// Пока ветер «гуляет», ползунок отключён, а подпись показывает диапазон вместо силы
+					elements.wind.disabled        = isRandom;
+					elements.windValue.textContent = (isRandom ? (elements.wind.min + '…' + elements.wind.max) : elements.wind.value);
+
+					fall.update({wind: (isRandom ? {min: Number(elements.wind.min), max: Number(elements.wind.max)} : Number(elements.wind.value))});
+				};
+
+				elements.wind.addEventListener('input', applyWind);
+				elements.windRandom.addEventListener('change', applyWind);
+			};
+
+			// 1. Слой снега: рисует снежинки. Создан, но ещё не запущен
+			var snow = SeasonsFall.createSnowFall();
+
+			wireControls(snow, {
+				toggle:     document.getElementById('snow-toggle'),
+				timed:      document.getElementById('snow-timed'),
+				settle:     document.getElementById('snow-settle'),
+				speed:      document.getElementById('snow-speed'),
+				speedValue: document.getElementById('snow-speed-value'),
+				wind:       document.getElementById('snow-wind'),
+				windValue:  document.getElementById('snow-wind-value'),
+				windRandom: document.getElementById('snow-wind-random'),
+			});
+
+			// 2. Слой листьев: рисует осенние листья. Независим от снега — у них свои слой и состояние
+			var leaves = SeasonsFall.createLeavesFall();
+
+			wireControls(leaves, {
+				toggle:     document.getElementById('leaves-toggle'),
+				timed:      document.getElementById('leaves-timed'),
+				settle:     document.getElementById('leaves-settle'),
+				speed:      document.getElementById('leaves-speed'),
+				speedValue: document.getElementById('leaves-speed-value'),
+				wind:       document.getElementById('leaves-wind'),
+				windValue:  document.getElementById('leaves-wind-value'),
+				windRandom: document.getElementById('leaves-wind-random'),
+			});
+
+			var leavesShapes = document.getElementById('leaves-shapes');
+
+			leavesShapes.addEventListener('change', function () {
+				// Пустой список — все четыре силуэта, иначе только выбранный
+				leaves.update({shapes: (leavesShapes.value ? [leavesShapes.value] : [])});
+			});
+
+			// 3. Слой пуха: тополиные пушинки — кисточки от семени и растрёпы. Движется как снег, рисуется картинками
+			var fluff = SeasonsFall.createFluffFall();
+
+			wireControls(fluff, {
+				toggle:     document.getElementById('fluff-toggle'),
+				timed:      document.getElementById('fluff-timed'),
+				settle:     document.getElementById('fluff-settle'),
+				speed:      document.getElementById('fluff-speed'),
+				speedValue: document.getElementById('fluff-speed-value'),
+				wind:       document.getElementById('fluff-wind'),
+				windValue:  document.getElementById('fluff-wind-value'),
+				windRandom: document.getElementById('fluff-wind-random'),
+			});
+
+			// Общие настройки производительности: один переключатель — все три слоя
+			var falls      = [snow, leaves, fluff];
+			var pixelRatio = document.getElementById('pixel-ratio');
+			var fps        = document.getElementById('fps');
+
+			pixelRatio.addEventListener('change', function () {
+				falls.forEach(function (fall) {
+					fall.update({pixelRatio: Number(pixelRatio.value)});
+				});
+			});
+
+			fps.addEventListener('change', function () {
+				falls.forEach(function (fall) {
+					fall.update({fps: Number(fps.value)});
+				});
+			});
+		})();
+	</script>
+</body>
+</html>

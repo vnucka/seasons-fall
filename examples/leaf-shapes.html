@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="ru">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<title>seasons-fall - силуэты листьев</title>
+	<style>
+		body {
+			margin: 0;
+			background: #0f172a;
+			font: 14px/1.4 system-ui, sans-serif;
+		}
+
+		canvas {
+			display: block;
+			width: 1440px;
+			max-width: 100%;
+			height: auto;
+			margin: 0 auto;
+		}
+	</style>
+</head>
+<body>
+<!-- Картина силуэтов: колонка на силуэт - крупно, средне, в размерах по умолчанию, в поворотах; внизу - в полёте, как в листопаде. -->
+<!-- Рисует тем же кодом, что слой осадков: глобальная сборка dist/seasons-fall.global.js (npm run build). -->
+<canvas id="canvas"></canvas>
+<script src="../dist/seasons-fall.global.js"></script>
+<script>
+	(function () {
+		'use strict';
+
+		var kind    = SeasonsFall.leavesFallKind;
+		var palette = SeasonsFall.LEAF_COLORS;
+		var shapes  = SeasonsFall.LEAF_SHAPES;
+		var names   = {oval: 'округлый, масштаб 1', maple: 'клён, масштаб 0.8', oak: 'дуб, масштаб 0.9', birch: 'берёза и лещина, масштаб 1'};
+		var sizes   = [14, 18, 24, 32];
+		var poses   = [
+			{rotation: 0, flip: 1},
+			{rotation: 0.8, flip: 1},
+			{rotation: 1.57, flip: -1},
+			{rotation: 2.4, flip: 0.5},
+			{rotation: 5.2, flip: -0.7},
+		];
+
+		var canvas  = document.getElementById('canvas');
+		var context = canvas.getContext('2d');
+		var dpr     = (window.devicePixelRatio || 1);
+		var width   = 1440;
+		var height  = 1080;
+
+		// Полоса «в полёте» внизу - на фоне страницы-примера; над ней - тёмный лист с силуэтами
+		var bandTop = 760;
+
+		var bandHeight = (height - bandTop);
+		var column     = (width / shapes.length);
+		var wind       = kind.defaults.wind;
+
+		// Плотность пикселей - как у слоя с pixelRatio: 2: картина чёткая на Retina
+		canvas.width  = Math.round(width * dpr);
+		canvas.height = Math.round(height * dpr);
+		context.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+		/** Лист статичной картины: рисуется тем же кодом, что падающий. */
+		var leaf = function (x, y, size, shape, colorIndex, rotation, flip) {
+			return {x: x, y: y, radius: (size / 2), size: size, rotation: (rotation || 0), flip: (undefined === flip ? 1 : flip), opacity: 1, colorIndex: colorIndex, shape: shape};
+		};
+
+		/** Нарисовать листья - как их рисует слой. */
+		var render = function (leaves) {
+			kind.renderParticles(context, leaves, palette, dpr);
+			context.globalAlpha = 1;
+		};
+
+		/** Подпись под рядом. */
+		var caption = function (x, y, text) {
+			context.fillStyle = '#94a3b8';
+			context.font      = '12px system-ui, sans-serif';
+			context.fillText(text, x, y);
+		};
+
+		// Лист: белый пух требует тёмного фона, поэтому обе страницы силуэтов - на тёмном
+		context.fillStyle = '#1e293b';
+		context.fillRect(0, 0, width, bandTop);
+
+		// Заголовок
+		context.textAlign = 'left';
+		context.fillStyle = '#ffffff';
+		context.font      = 'bold 20px system-ui, sans-serif';
+		context.fillText('Силуэты листьев', 24, 36);
+		context.fillStyle = '#94a3b8';
+		context.font      = '13px system-ui, sans-serif';
+		context.fillText('Крупно, в среднем размере, в размерах по умолчанию и в поворотах; внизу - в полёте, как в листопаде', 24, 58);
+
+		context.textAlign = 'center';
+
+		shapes.forEach(function (shape, index) {
+			var centerX = (column / 2) + (index * column);
+
+			// Заголовок колонки: идентификатор силуэта и его описание
+			context.fillStyle = '#ffffff';
+			context.font      = 'bold 17px system-ui, sans-serif';
+			context.fillText(shape, centerX, 112);
+			context.fillStyle = '#94a3b8';
+			context.font      = '13px system-ui, sans-serif';
+			context.fillText(names[shape], centerX, 134);
+
+			// Крупно - 200 px
+			render([leaf(centerX, 262, 200, shape, index)]);
+			caption(centerX, 388, '200 px');
+
+			// Средний - 90 px
+			render([leaf(centerX, 457, 90, shape, (index + 2) % palette.length)]);
+			caption(centerX, 528, '90 px');
+
+			// Размеры по умолчанию: 14, 18, 24, 32 px; у 32 - рамка size × size, чтобы видеть габарит относительно длины
+			sizes.forEach(function (size, sizeIndex) {
+				var x = (centerX - 135) + (sizeIndex * 90);
+
+				if (32 === size) {
+					context.strokeStyle = 'rgba(148, 163, 184, 0.4)';
+					context.lineWidth   = 1;
+					context.strokeRect((x - 16.5), (580 - 16.5), 33, 33);
+				}
+
+				render([leaf(x, 580, size, shape, (index + sizeIndex) % palette.length)]);
+				caption(x, 622, String(size));
+			});
+
+			// Повороты и перевороты при 32 px
+			render(poses.map(function (pose, poseIndex) {
+				return leaf((centerX - 144) + (poseIndex * 72), 690, 32, shape, (index + poseIndex + 1) % palette.length, pose.rotation, pose.flip);
+			}));
+			caption(centerX, 730, 'повороты и перевороты при 32 px');
+		});
+
+		/**
+		 * Полоса «в полёте»: в каждой колонке летят листья её силуэта - тем же движением, что в слое осадков:
+		 * размеры, скорости и раскачивание по умолчанию, ветер по умолчанию; за края колонки листья заворачиваются.
+		 */
+		var flights = shapes.map(function (shape, index) {
+			// Плотность слоя: сколько листьев приходится на площадь колонки - тот же расчёт, что делает слой;
+			// здесь вдвое плотнее, чтобы в короткой полосе было на что смотреть
+			var density = kind.density;
+			var count   = (2 * Math.round(Math.min(density.maxCount, Math.max(density.minCount, ((column * bandHeight) / density.particleArea)))));
+
+			// Листья распределены по всей полосе сразу - как статичный узор слоя без анимации
+			var particles = Array.from({length: count}, function () {
+				return kind.createParticle(column, bandHeight, {shapes: [shape]}, true);
+			});
+
+			return {left: (index * column), particles: particles};
+		});
+
+		/** Нарисовать полосу «в полёте»: фон страницы-примера, заголовок и листья. */
+		var drawBand = function () {
+			context.globalAlpha = 1;
+			context.fillStyle   = '#1d6fd1';
+			context.fillRect(0, bandTop, width, bandHeight);
+			context.fillStyle   = '#ffffff';
+			context.font        = 'bold 15px system-ui, sans-serif';
+			context.fillText('В полёте - как в листопаде: размеры ' + kind.defaults.minSize + '–' + kind.defaults.maxSize + ' px, скорости и ветер ' + wind + ' px/с по умолчанию', (width / 2), (bandTop + 28));
+
+			// Полоса обрезана по своим краям: лист, заходящий сверху, появляется из-за края полосы, а не из-за края листа
+			context.save();
+			context.beginPath();
+			context.rect(0, bandTop, width, bandHeight);
+			context.clip();
+
+			flights.forEach(function (flight) {
+				context.save();
+				context.translate(flight.left, bandTop);
+				render(flight.particles);
+				context.restore();
+			});
+
+			context.restore();
+		};
+
+		if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+			// Как и слой: без анимации показываем статичный узор
+			drawBand();
+
+			return;
+		}
+
+		var lastTime = null;
+
+		/**
+		 * Кадр анимации: сместить листья на прошедшее время и перерисовать полосу.
+		 *
+		 * @param {number} now
+		 */
+		var frame = function (now) {
+			var deltaSeconds = (null === lastTime ? 0 : Math.min((now - lastTime) / 1000, 0.05));
+
+			lastTime = now;
+
+			flights.forEach(function (flight) {
+				flight.particles.forEach(function (particle) {
+					kind.moveParticle(particle, deltaSeconds, wind, column, bandHeight, true, null);
+				});
+			});
+
+			drawBand();
+			requestAnimationFrame(frame);
+		};
+
+		requestAnimationFrame(frame);
+	})();
+</script>
+</body>
+</html>
