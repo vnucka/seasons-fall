@@ -6,7 +6,7 @@
 - **Node и Jest** - CommonJS-сборка `dist/seasons-fall.cjs` для `require()`, без настройки.
 - **Без сборщика** - `dist/seasons-fall.global.js`: один тег `<script>`, глобал `SeasonsFall`.
 
-Для Vue 3 есть отдельный пакет [seasons-fall-vue](https://github.com/vnucka/seasons-fall-vue3) - компоненты и хуки поверх этого ядра.
+Для Vue 2 и Vue 3 есть отдельные пакеты [seasons-fall-vue2](https://github.com/vnucka/seasons-fall-vue2) и [seasons-fall-vue](https://github.com/vnucka/seasons-fall-vue3) - компоненты и хуки поверх этого ядра.
 
 Что умеет:
 
@@ -35,10 +35,10 @@ npm i seasons-fall
 Из GitHub, без реестра (нужен `git`):
 
 ```bash
-npm i github:vnucka/seasons-fall#v1.0.0
+npm i github:vnucka/seasons-fall#v1.1.0
 ```
 
-`#v1.0.0` - тег релиза, подойдёт и `#semver:^1.0.0`.
+`#v1.1.0` - тег релиза, подойдёт и `#semver:^1.0.0`.
 
 Пакет отдаётся как есть, без сборки у потребителя: ESM-исходники для сборщиков (`import`), CommonJS-сборка `dist/seasons-fall.cjs` для `require()` (Node, Jest без настройки), глобальная сборка `dist/seasons-fall.global.js` для тега `<script>`.
 
