@@ -1,7 +1,7 @@
 import {afterEach, beforeEach, describe, expect, test, vi} from 'vitest';
 import {createFall} from '../src/createFall.js';
 import {MAX_COUNT} from '../src/particle.js';
-import {getCanvas, getLastContext, installBrowserMocks, runFrame, runFrames, setViewportSize} from './helpers.js';
+import {getCanvas, getLastContext, installBrowserMocks, runFrame, runFrames, setBoxes, setViewportSize} from './helpers.js';
 
 /** Параметры вида-двойника по умолчанию. */
 const KIND_DEFAULTS = {minSize: 2, maxSize: 6, minSpeed: 20, maxSpeed: 60, wind: 15, color: '#ffffff', zIndex: 1000};
@@ -918,6 +918,187 @@ describe('fall layer (a custom kind)', () => {
 			fall.update({zIndex: 5});
 
 			expect(getCanvas().style.zIndex).toBe('5');
+		});
+	});
+
+	describe('exclude', () => {
+		/** Создать исключённый элемент в документе с заданными границами. */
+		const createExcluded = (id, box) => {
+			const element = document.createElement('div');
+
+			element.id = id;
+			document.body.appendChild(element);
+			setBoxes(element, box);
+
+			return element;
+		};
+
+		/** Сделать границы элемента подвижными: box.top задаёт верхний край, как при прокрутке страницы. */
+		const makeScrollable = (card) => {
+			const box = {top: 0};
+
+			card.getBoundingClientRect = () => ({left: 0, top: box.top, right: 100, bottom: (40 + box.top)});
+
+			return box;
+		};
+
+		/** Вытертые из слоя дырки за последний кадр: все clearRect, кроме очистки всего слоя в начале кадра. */
+		const getErasedRects = () => {
+			return getLastContext().clearRect.mock.calls.filter(([x, y]) => (0 !== x || 0 !== y));
+		};
+
+		test('Draws the whole screen when exclude is not set', () => {
+			createFall(createKind(), {count: 1}).start();
+			runFrame(16);
+
+			// Только очистка слоя в начале кадра
+			expect(getLastContext().clearRect).toHaveBeenCalledTimes(1);
+			expect(getLastContext().clearRect).toHaveBeenCalledWith(0, 0, 1280, 720);
+		});
+
+		test('Erases the excluded elements out of the layer after drawing', () => {
+			createExcluded('news', {left: 10, top: 20, right: 110, bottom: 60});
+
+			const kind = createKind();
+
+			createFall(kind, {count: 1, exclude: '#news'}).start();
+			runFrame(16);
+
+			const context     = getLastContext();
+			const eraseOrders = context.clearRect.mock.invocationCallOrder;
+			const drawOrder   = kind.renderParticles.mock.invocationCallOrder[0];
+
+			// Запас 1 px и округление наружу: 10…110 × 20…60 -> 9…111 × 19…61
+			expect(context.clearRect).toHaveBeenCalledWith(9, 19, 102, 42);
+			// Сначала частицы нарисованы, затем дырка вытерта
+			expect(eraseOrders[0]).toBeLessThan(drawOrder);
+			expect(eraseOrders[1]).toBeGreaterThan(drawOrder);
+			expect(context.clip).not.toHaveBeenCalled();
+		});
+
+		test('Erases overlapping elements completely: a card passing under a sticky header', () => {
+			createExcluded('header', {left: 0, top: 0, right: 1280, bottom: 60});
+			createExcluded('news', {left: 0, top: 40, right: 300, bottom: 140});
+
+			createFall(createKind(), {count: 1, exclude: ['#header', '#news']}).start();
+			runFrame(16);
+
+			// Полоса перекрытия (y 40…60) попадает в оба прямоугольника - маска-клип по even-odd рисовал бы на ней снег
+			expect(getLastContext().clearRect).toHaveBeenCalledWith(-1, -1, 1282, 62);
+			expect(getLastContext().clearRect).toHaveBeenCalledWith(-1, 39, 302, 102);
+		});
+
+		test('Rebuilds the holes from fresh boxes every frame: they follow a scrolled element', () => {
+			// Границы меняются, как при прокрутке, событий нет: дырки должны съехать сами, измерением в кадре
+			const box  = makeScrollable(createExcluded('news', {left: 0, top: 0, right: 100, bottom: 40}));
+
+			createFall(createKind(), {count: 1, exclude: '#news'}).start();
+			runFrame(16);
+
+			box.top = 300;
+			runFrame(32);
+
+			expect(getLastContext().clearRect).toHaveBeenLastCalledWith(-1, 299, 102, 42);
+		});
+
+		test('update({exclude}) switches the holes on and off on the fly', () => {
+			createExcluded('news', {left: 10, top: 20, right: 110, bottom: 60});
+
+			const fall = createFall(createKind(), {count: 1});
+
+			fall.start();
+			runFrame(16);
+
+			expect(getErasedRects()).toEqual([]);
+
+			fall.update({exclude: '#news'});
+			getLastContext().clearRect.mockClear();
+			runFrame(32);
+
+			expect(getErasedRects()).toEqual([[9, 19, 102, 42]]);
+
+			fall.update({exclude: []});
+			getLastContext().clearRect.mockClear();
+			runFrame(48);
+
+			expect(getErasedRects()).toEqual([]);
+		});
+
+		test('Repaints a paused layer on scroll so the holes stay on their elements', () => {
+			const box  = makeScrollable(createExcluded('news', {left: 0, top: 0, right: 100, bottom: 40}));
+			const fall = createFall(createKind(), {count: 1, exclude: '#news'});
+
+			fall.start();
+			runFrame(16);
+			fall.pause();
+			getLastContext().clearRect.mockClear();
+
+			// Цикл стоит: без прокрутки кадр не перерисовывается
+			runFrame(32);
+
+			expect(getLastContext().clearRect).not.toHaveBeenCalled();
+
+			box.top = 300;
+			// Прокрутка страницы: слой слушает document
+			document.dispatchEvent(new Event('scroll'));
+			runFrame(48);
+
+			expect(getLastContext().clearRect).toHaveBeenLastCalledWith(-1, 299, 102, 42);
+
+			// Слой слушает прокрутку до stop(): останавливаем, чтобы не влиял на следующие тесты
+			fall.stop();
+		});
+
+		test('Repaints a reduced-motion layer on scroll of an inner container', () => {
+			installBrowserMocks({reducedMotion: true});
+
+			const card = createExcluded('news', {left: 0, top: 0, right: 100, bottom: 40});
+			const box  = makeScrollable(card);
+			const fall = createFall(createKind(), {count: 1, exclude: '#news'});
+
+			fall.start();
+			getLastContext().clearRect.mockClear();
+
+			// Прокрутка внутреннего контейнера: событие не всплывает, но доходит до document в capture-фазе
+			box.top = 300;
+			card.dispatchEvent(new Event('scroll'));
+			runFrame(16);
+
+			expect(getLastContext().clearRect).toHaveBeenLastCalledWith(-1, 299, 102, 42);
+
+			// Слой слушает прокрутку до stop(): останавливаем, чтобы не влиял на следующие тесты
+			fall.stop();
+		});
+
+		test('Does not schedule extra frames on scroll while animated: the loop measures the holes itself', () => {
+			createExcluded('news', {left: 10, top: 20, right: 110, bottom: 60});
+
+			const fall = createFall(createKind(), {count: 1, exclude: '#news'});
+
+			fall.start();
+			runFrame(16);
+
+			// Запуск цикла и первый кадр - по одному rAF; прокрутка в анимированном режиме третьего не добавляет
+			expect(window.requestAnimationFrame).toHaveBeenCalledTimes(2);
+
+			document.dispatchEvent(new Event('scroll'));
+
+			expect(window.requestAnimationFrame).toHaveBeenCalledTimes(2);
+
+			fall.stop();
+		});
+
+		test('stop() releases the document observer', () => {
+			const disconnectSpy = vi.spyOn(MutationObserver.prototype, 'disconnect');
+
+			const fall = createFall(createKind(), {count: 1, exclude: '.card'});
+
+			fall.start();
+			fall.stop();
+
+			expect(disconnectSpy).toHaveBeenCalledTimes(1);
+
+			disconnectSpy.mockRestore();
 		});
 	});
 });

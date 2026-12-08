@@ -1,4 +1,5 @@
 import {hasDocument, resolveColorPalette, resolveCount, resolveFps, resolvePixelRatio, resolveSpeedMultiplier, skipUndefinedParams} from './particle.js';
+import {createExclusionTracker} from './exclusion.js';
 import {createRandomWind} from './wind.js';
 
 /** @typedef {import('./particle.js').Particle} Particle */
@@ -8,6 +9,7 @@ import {createRandomWind} from './wind.js';
 /** @template T @typedef {import('./particle.js').FallSurface<T>} FallSurface */
 /** @typedef {import('./snowSurface.js').SettleParams} SettleParams */
 /** @typedef {import('./wind.js').RandomWind} RandomWind */
+/** @typedef {import('./exclusion.js').ExclusionTracker} ExclusionTracker */
 
 /** Максимальная длительность кадра, с: защита от скачка частиц после возврата на вкладку. */
 const MAX_DELTA_SECONDS = 0.05;
@@ -74,6 +76,7 @@ const REDUCED_MOTION_QUERY = '(prefers-reduced-motion: reduce)';
 /**
  * Создать контроллер осадков заданного вида: canvas-слой поверх всей страницы.
  * Частицы всегда начинаются сверху и плавно заполняют экран, без резкого появления.
+ * С параметром exclude слой рисуется вокруг выбранных элементов - осадки остаются фоном за контентом.
  * С параметром settle частицы оседают внизу экрана: снег — «барханами», листья — ковром; осевшее тает со временем.
  * У вида без покрова (createSurface не задан) оседания нет — параметр settle ни на что не влияет.
  * Не зависит от фреймворка: годится для любого приложения.
@@ -131,6 +134,13 @@ export const createFall = (kind, initialParams = {}, options = {}) => {
 	 */
 	let surface = null;
 
+	/**
+	 * Трекер исключённых областей (параметр exclude); null - слой не создан.
+	 *
+	 * @type {ExclusionTracker|null}
+	 */
+	let exclusion = null;
+
 	/** Ширина слоя, px. */
 	let width = 0;
 
@@ -149,6 +159,13 @@ export const createFall = (kind, initialParams = {}, options = {}) => {
 	 * @type {number|null}
 	 */
 	let rafId = null;
+
+	/**
+	 * Идентификатор raf перерисовки по прокрутке (пауза, reduced motion); null - перерисовка не запланирована.
+	 *
+	 * @type {number|null}
+	 */
+	let scrollRafId = null;
 
 	/**
 	 * Время последнего показанного кадра, мс; null — кадра ещё не было.
@@ -287,7 +304,7 @@ export const createFall = (kind, initialParams = {}, options = {}) => {
 		surface.update(settleParams);
 	};
 
-	/** Отрисовать все частицы и осевшее внизу. */
+	/** Отрисовать все частицы и осевшее внизу, затем вытереть исключённые области (параметр exclude). */
 	const render = () => {
 		if (null === context) {
 			return;
@@ -300,6 +317,12 @@ export const createFall = (kind, initialParams = {}, options = {}) => {
 
 		context.globalAlpha = 1;
 		surface?.render(context, width, height, palette, pixelRatio);
+
+		// Исключённые области (exclude) вытираются после отрисовки: слой прозрачен, сквозь вытертое виден контент.
+		// Вытирание, а не клип-маска: перекрытие двух элементов просто стирается дважды, even-odd же рисовал бы на нём.
+		for (const rect of exclusion?.getRects(width, height) ?? []) {
+			context.clearRect(rect.x, rect.y, rect.width, rect.height);
+		}
 	};
 
 	/**
@@ -448,6 +471,22 @@ export const createFall = (kind, initialParams = {}, options = {}) => {
 	};
 
 	/**
+	 * Обработчик прокрутки - окна и внутренних контейнеров: событие не всплывает, поэтому слушаем document в capture-фазе.
+	 * В статичных режимах - пауза, reduced motion - кадр сам не перерисовывается, и вытертые exclude области
+	 * отстают от контента: перерисовываем один кадр. В анимированном режиме области и так измеряются каждый кадр.
+	 */
+	const handleScroll = () => {
+		if ((false === isReducedMotion && false === isPaused) || null !== scrollRafId) {
+			return;
+		}
+
+		scrollRafId = requestAnimationFrame(() => {
+			scrollRafId = null;
+			render();
+		});
+	};
+
+	/**
 	 * Обработчик смены системной настройки «уменьшить движение».
 	 *
 	 * @param {MediaQueryListEvent} event
@@ -505,6 +544,8 @@ export const createFall = (kind, initialParams = {}, options = {}) => {
 	const addListeners = () => {
 		window.addEventListener('resize', handleResize);
 		document.addEventListener('visibilitychange', handleVisibilityChange);
+		// passive: прокрутку не отменяем
+		document.addEventListener('scroll', handleScroll, {capture: true, passive: true});
 		reducedMotionQuery?.addEventListener?.('change', handleReducedMotionChange);
 	};
 
@@ -512,6 +553,7 @@ export const createFall = (kind, initialParams = {}, options = {}) => {
 	const removeListeners = () => {
 		window.removeEventListener('resize', handleResize);
 		document.removeEventListener('visibilitychange', handleVisibilityChange);
+		document.removeEventListener('scroll', handleScroll, {capture: true});
 		reducedMotionQuery?.removeEventListener?.('change', handleReducedMotionChange);
 	};
 
@@ -539,6 +581,7 @@ export const createFall = (kind, initialParams = {}, options = {}) => {
 			return;
 		}
 
+		exclusion = createExclusionTracker(params.exclude);
 		syncSurface();
 		isSpawning = true;
 		syncCount();
@@ -564,8 +607,11 @@ export const createFall = (kind, initialParams = {}, options = {}) => {
 		removeListeners();
 		unmountCanvas();
 
+		exclusion?.destroy();
+
 		particles      = [];
 		surface        = null;
+		exclusion      = null;
 		isPaused       = false;
 		isSpawning     = false;
 		elapsedSeconds = 0;
@@ -624,6 +670,10 @@ export const createFall = (kind, initialParams = {}, options = {}) => {
 
 		if (undefined !== newParams.zIndex) {
 			canvas.style.zIndex = String(newParams.zIndex);
+		}
+
+		if (undefined !== newParams.exclude) {
+			exclusion?.setSelectors(params.exclude);
 		}
 
 		if (undefined !== newParams.pixelRatio) {

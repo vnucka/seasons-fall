@@ -39,6 +39,7 @@ export const createContext = () => {
 		moveTo:               vi.fn(),
 		lineTo:               vi.fn(),
 		closePath:            vi.fn(),
+		clip:                 vi.fn(),
 		fill:                 vi.fn(),
 		fillRect:             vi.fn(),
 		stroke:               vi.fn(),
@@ -104,6 +105,21 @@ export const installBrowserMocks = ({reducedMotion = false, noCanvas = false} = 
 export const setViewportSize = (width, height) => {
 	mockWidth  = width;
 	mockHeight = height;
+};
+
+/**
+ * Задать элементам явные границы: в happy-dom нет layout, и getBoundingClientRect без подмены всегда вернул бы нули.
+ *
+ * @param {Array<Element>|Element} elements
+ * @param {{left: number, top: number, right: number, bottom: number}} box
+ */
+export const setBoxes = (elements, box) => {
+	const list = Array.isArray(elements) ? elements : [elements];
+	const {left, top, right, bottom} = box;
+
+	for (const element of list) {
+		element.getBoundingClientRect = () => ({left, top, right, bottom});
+	}
 };
 
 /** Прокрутить анимацию на один кадр до заданного момента времени, мс. */

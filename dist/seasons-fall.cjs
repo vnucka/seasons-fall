@@ -1,4 +1,4 @@
-/*! seasons-fall v1.2.0 - MIT License - Copyright (c) 2026 Александр Галюк - https://github.com/vnucka/seasons-fall */
+/*! seasons-fall v1.3.0 - MIT License - Copyright (c) 2026 Александр Галюк - https://github.com/vnucka/seasons-fall */
 "use strict";
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
@@ -124,6 +124,96 @@ var moveFallingParticle = (particle, deltaSeconds, wind, width, height, isSpawni
   return true;
 };
 
+// src/exclusion.js
+var EXCLUSION_MARGIN = 1;
+var resolveExclusionSelectors = (selectors) => {
+  if ("string" === typeof selectors) {
+    return "" === selectors.trim() ? [] : [selectors];
+  }
+  if (Array.isArray(selectors)) {
+    return selectors.filter((selector) => "string" === typeof selector && "" !== selector.trim());
+  }
+  return [];
+};
+var createExclusionTracker = (selectors) => {
+  let selectorList = resolveExclusionSelectors(selectors);
+  let elements = null;
+  let observer = null;
+  const invalidate = () => {
+    elements = null;
+  };
+  const resolveElements = () => {
+    const seen = /* @__PURE__ */ new Set();
+    const found = [];
+    for (const selector of selectorList) {
+      let matches;
+      try {
+        matches = document.querySelectorAll(selector);
+      } catch (e) {
+        continue;
+      }
+      for (const match of matches) {
+        if (false === seen.has(match)) {
+          seen.add(match);
+          found.push(match);
+        }
+      }
+    }
+    return found;
+  };
+  const syncObserver = () => {
+    const shouldObserve = 0 < selectorList.length && "function" === typeof MutationObserver;
+    if (shouldObserve && null === observer) {
+      observer = new MutationObserver(invalidate);
+      observer.observe(document.body, { childList: true, subtree: true });
+    } else if (false === shouldObserve && null !== observer) {
+      observer.disconnect();
+      observer = null;
+    }
+  };
+  syncObserver();
+  const setSelectors = (newSelectors) => {
+    selectorList = resolveExclusionSelectors(newSelectors);
+    invalidate();
+    syncObserver();
+  };
+  const getRects = (width, height) => {
+    if (0 === selectorList.length) {
+      return [];
+    }
+    if (null === elements || elements.some((element) => false === element.isConnected)) {
+      elements = resolveElements();
+    }
+    const rects = [];
+    for (const element of elements) {
+      const box = element.getBoundingClientRect();
+      if (0 >= box.right - box.left || 0 >= box.bottom - box.top) {
+        continue;
+      }
+      const left = Math.floor(box.left) - EXCLUSION_MARGIN;
+      const top = Math.floor(box.top) - EXCLUSION_MARGIN;
+      const right = Math.ceil(box.right) + EXCLUSION_MARGIN;
+      const bottom = Math.ceil(box.bottom) + EXCLUSION_MARGIN;
+      if (0 >= right || 0 >= bottom || width <= left || height <= top) {
+        continue;
+      }
+      rects.push({ x: left, y: top, width: right - left, height: bottom - top });
+    }
+    return rects;
+  };
+  const destroy = () => {
+    selectorList = [];
+    observer == null ? void 0 : observer.disconnect();
+    observer = null;
+    elements = null;
+  };
+  return {
+    setSelectors,
+    getRects,
+    destroy
+  };
+};
+
 // src/wind.js
 var DEFAULT_MIN_WIND = 0;
 var DEFAULT_MAX_WIND = 0;
@@ -194,10 +284,12 @@ var createFall = (kind, initialParams = {}, options = {}) => {
   let context = null;
   let particles = [];
   let surface = null;
+  let exclusion = null;
   let width = 0;
   let height = 0;
   let pixelRatio = 1;
   let rafId = null;
+  let scrollRafId = null;
   let lastTime = null;
   let nextFrameTime = null;
   let elapsedSeconds = 0;
@@ -256,6 +348,7 @@ var createFall = (kind, initialParams = {}, options = {}) => {
     surface.update(settleParams);
   };
   const render = () => {
+    var _a;
     if (null === context) {
       return;
     }
@@ -264,6 +357,9 @@ var createFall = (kind, initialParams = {}, options = {}) => {
     kind.renderParticles(context, particles, palette, pixelRatio);
     context.globalAlpha = 1;
     surface == null ? void 0 : surface.render(context, width, height, palette, pixelRatio);
+    for (const rect of (_a = exclusion == null ? void 0 : exclusion.getRects(width, height)) != null ? _a : []) {
+      context.clearRect(rect.x, rect.y, rect.width, rect.height);
+    }
   };
   const moveParticles = (deltaSeconds, wind) => {
     if (isSpawning) {
@@ -348,6 +444,15 @@ var createFall = (kind, initialParams = {}, options = {}) => {
       runLoop();
     }
   };
+  const handleScroll = () => {
+    if (false === isReducedMotion && false === isPaused || null !== scrollRafId) {
+      return;
+    }
+    scrollRafId = requestAnimationFrame(() => {
+      scrollRafId = null;
+      render();
+    });
+  };
   const handleReducedMotionChange = (event) => {
     isReducedMotion = event.matches;
     if (isReducedMotion) {
@@ -388,12 +493,14 @@ var createFall = (kind, initialParams = {}, options = {}) => {
     var _a;
     window.addEventListener("resize", handleResize);
     document.addEventListener("visibilitychange", handleVisibilityChange);
+    document.addEventListener("scroll", handleScroll, { capture: true, passive: true });
     (_a = reducedMotionQuery == null ? void 0 : reducedMotionQuery.addEventListener) == null ? void 0 : _a.call(reducedMotionQuery, "change", handleReducedMotionChange);
   };
   const removeListeners = () => {
     var _a;
     window.removeEventListener("resize", handleResize);
     document.removeEventListener("visibilitychange", handleVisibilityChange);
+    document.removeEventListener("scroll", handleScroll, { capture: true });
     (_a = reducedMotionQuery == null ? void 0 : reducedMotionQuery.removeEventListener) == null ? void 0 : _a.call(reducedMotionQuery, "change", handleReducedMotionChange);
   };
   const start = () => {
@@ -412,6 +519,7 @@ var createFall = (kind, initialParams = {}, options = {}) => {
     if (null === canvas) {
       return;
     }
+    exclusion = createExclusionTracker(params.exclude);
     syncSurface();
     isSpawning = true;
     syncCount();
@@ -429,8 +537,10 @@ var createFall = (kind, initialParams = {}, options = {}) => {
     cancelLoop();
     removeListeners();
     unmountCanvas();
+    exclusion == null ? void 0 : exclusion.destroy();
     particles = [];
     surface = null;
+    exclusion = null;
     isPaused = false;
     isSpawning = false;
     elapsedSeconds = 0;
@@ -467,6 +577,9 @@ var createFall = (kind, initialParams = {}, options = {}) => {
     }
     if (void 0 !== newParams.zIndex) {
       canvas.style.zIndex = String(newParams.zIndex);
+    }
+    if (void 0 !== newParams.exclude) {
+      exclusion == null ? void 0 : exclusion.setSelectors(params.exclude);
     }
     if (void 0 !== newParams.pixelRatio) {
       resize();

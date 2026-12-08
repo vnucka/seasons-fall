@@ -110,6 +110,18 @@
 			background: #fff;
 			cursor: pointer;
 		}
+
+		/* Поле селекторов для exclude: тянется на всю ширину, вид как у select */
+		input[type="text"] {
+			flex: 1;
+			min-width: 240px;
+			padding: 6px 12px;
+			border: 2px solid #fff;
+			border-radius: 8px;
+			font: inherit;
+			color: #1f2933;
+			background: #fff;
+		}
 	</style>
 </head>
 <body>
@@ -203,6 +215,15 @@
 						<option value="60" selected>60</option>
 						<option value="120">120</option>
 					</select>
+				</label>
+			</div>
+		</section>
+		<section>
+			<h2>Эффект за контентом: exclude</h2>
+			<p>Перечислите через запятую CSS-селекторы — осадки перестанут рисоваться над найденными элементами и останутся фоном за ними. Прямоугольники измеряются каждый кадр, поэтому вырезанные области следуют за элементами при скролле. На этой странице можно исключить, например, <code>h2</code>, <code>.controls</code> или <code>#fps</code>.</p>
+			<div class="controls">
+				<label>Исключить
+					<input id="exclude-input" type="text" placeholder=".someClass, #someId" autocomplete="off" spellcheck="false">
 				</label>
 			</div>
 		</section>
@@ -358,6 +379,23 @@
 			fps.addEventListener('change', function () {
 				falls.forEach(function (fall) {
 					fall.update({fps: Number(fps.value)});
+				});
+			});
+
+			// Эффект за контентом: введённые через запятую селекторы применяются ко всем трём слоям.
+			// Пустое поле - пустой список - выключает исключения; некорректный селектор ядро игнорирует
+			var excludeInput = document.getElementById('exclude-input');
+
+			excludeInput.addEventListener('input', function () {
+				var selectors = excludeInput.value
+					.split(',')
+					.map(function (selector) {
+						return selector.trim();
+					})
+					.filter(Boolean);
+
+				falls.forEach(function (fall) {
+					fall.update({exclude: selectors});
 				});
 			});
 		})();

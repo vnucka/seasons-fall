@@ -27,6 +27,8 @@ export {MAX_COUNT, skipUndefinedParams} from './particle.js';
 /** @typedef {import('./wind.js').WindRange} WindRange */
 /** @typedef {import('./wind.js').RandomWind} RandomWind */
 /** @typedef {import('./wind.js').RandomWindOptions} RandomWindOptions */
+/** @typedef {import('./exclusion.js').ExclusionRect} ExclusionRect */
+/** @typedef {import('./exclusion.js').ExclusionTracker} ExclusionTracker */
 /** @typedef {import('./snowflake.js').Snowflake} Snowflake */
 /** @typedef {import('./leaf.js').Leaf} Leaf */
 /** @typedef {import('./leaf.js').LeafShapeId} LeafShapeId */

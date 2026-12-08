@@ -1,6 +1,6 @@
 {
 	"name": "seasons-fall",
-	"version": "1.2.0",
+	"version": "1.3.0",
 	"description": "Сезонные осадки на canvas - снег, осенние листья и тополиный пух: чистый JS (ESM) без зависимостей для любого приложения; адаптеры для Vue 2 и Vue 3 - отдельные пакеты seasons-fall-vue2 и seasons-fall-vue",
 	"author": {
 		"name": "Александр Галюк",

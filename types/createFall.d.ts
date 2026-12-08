@@ -6,6 +6,7 @@ export type FallDensity = import("./particle.js").FallDensity;
 export type FallSurface<T> = import("./particle.js").FallSurface<T>;
 export type SettleParams = import("./snowSurface.js").SettleParams;
 export type RandomWind = import("./wind.js").RandomWind;
+export type ExclusionTracker = import("./exclusion.js").ExclusionTracker;
 /**
  * Интерфейс контроллера осадков (снегопада, листопада).
  */
