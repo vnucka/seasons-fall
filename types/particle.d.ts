@@ -1,5 +1,12 @@
 /** z-index слоя осадков по умолчанию: выше контента, ниже модальных окон. */
 export const DEFAULT_Z_INDEX: 1000;
+/**
+ * Максимальное количество частиц для явно заданного count. 2000 — это уже «пурга» снега и «лавина» листьев
+ * (листьям комфортно до ~500), а десятки тысяч частиц занимают весь кадр и вешают страницу. Автоматический счёт
+ * ограничен плотностью вида (FallDensity.maxCount) и до этого предела не доходит.
+ */
+export const MAX_COUNT: 2000;
+export function hasDocument(): boolean;
 export function getRandom(min: number, max: number): number;
 export function resolveRange(min: number, max: number): [number, number];
 export function resolveSpeedMultiplier(multiplier: number | undefined): number;
@@ -59,6 +66,8 @@ export type Particle = {
 export type FallParams = {
     /**
      * Количество частиц (снежинок, листьев, пушинок). Если не задано — рассчитывается по площади экрана.
+     * Явное значение обрезается до 0…MAX_COUNT (2000) — предел защищает страницу от случайной перегрузки: десятки тысяч частиц
+     * занимают весь кадр. Меняется на лету.
      */
     count?: number | undefined;
     /**

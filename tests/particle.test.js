@@ -1,5 +1,5 @@
 import {afterEach, describe, expect, test, vi} from 'vitest';
-import {moveFallingParticle, pickColorIndex, resolveColorPalette, resolveCount, resolveFps, resolvePixelRatio, resolveRange, resolveSpeedMultiplier, skipUndefinedParams} from '../src/particle.js';
+import {MAX_COUNT, moveFallingParticle, pickColorIndex, resolveColorPalette, resolveCount, resolveFps, resolvePixelRatio, resolveRange, resolveSpeedMultiplier, skipUndefinedParams} from '../src/particle.js';
 
 /** Плотность для проверок: одна частица на 10 000 px², от 5 до 1000 штук. */
 const DENSITY = {particleArea: 10000, minCount: 5, maxCount: 1000};
@@ -55,6 +55,20 @@ describe('particle helpers', () => {
 			expect(resolveCount(0, 1920, 1080, DENSITY)).toBe(0);
 			expect(resolveCount(-10, 1920, 1080, DENSITY)).toBe(0);
 			expect(resolveCount(Number.NaN, 1920, 1080, DENSITY)).toBe(0);
+			expect(resolveCount(Number.POSITIVE_INFINITY, 1920, 1080, DENSITY)).toBe(0);
+		});
+
+		test('Explicit count is capped at MAX_COUNT, whatever the kind density allows', () => {
+			expect(MAX_COUNT).toBe(2000);
+			expect(resolveCount(MAX_COUNT, 1920, 1080, DENSITY)).toBe(MAX_COUNT);
+			expect(resolveCount(5000, 1920, 1080, DENSITY)).toBe(MAX_COUNT);
+			// Предел общий и не зависит от максимума вида — даже если вид разрешает больше
+			expect(resolveCount(1e9, 1920, 1080, {particleArea: 10, minCount: 0, maxCount: 1e9})).toBe(MAX_COUNT);
+		});
+
+		// Плотность вида выше общего предела: автоматический счёт остаётся делом вида — его автор знает цену своих частиц
+		test('Auto count is bounded by the kind maximum, not by MAX_COUNT', () => {
+			expect(resolveCount(undefined, 7680, 4320, {particleArea: 100, minCount: 0, maxCount: 5000})).toBe(5000);
 		});
 
 		test('Auto count is clamped to the kind minimum on small screens', () => {

@@ -1,7 +1,7 @@
 // @vitest-environment node
 import {createRequire} from 'node:module';
-import {describe, expect, test} from 'vitest';
-import {createFall, createFluffFall, createLeavesFall, createRandomWind, createSnowFall, createSpriteFallKind, createTimedFall, fluffFallKind, getFluffShape, leavesFallKind, skipUndefinedParams, snowFallKind} from '../src/index.js';
+import {describe, expect, test, vi} from 'vitest';
+import {createFall, createFluffFall, createLeavesFall, createRandomWind, createSnowFall, createSpriteFallKind, createTimedFall, fluffFallKind, getFluffShape, leavesFallKind, MAX_COUNT, skipUndefinedParams, snowFallKind} from '../src/index.js';
 import {createFluffSprites} from '../src/fluff.js';
 import {createLeafCarpet} from '../src/leafCarpet.js';
 import {createSnowSurface} from '../src/snowSurface.js';
@@ -20,6 +20,7 @@ describe('In an environment without a document (server, SSR)', () => {
 		expect(typeof createTimedFall).toBe('function');
 		expect(typeof createRandomWind).toBe('function');
 		expect(typeof skipUndefinedParams).toBe('function');
+		expect(MAX_COUNT).toBe(2000);
 		expect(snowFallKind.id).toBe('snow');
 		expect(leavesFallKind.id).toBe('leaves');
 		expect(fluffFallKind.id).toBe('fluff');
@@ -80,6 +81,25 @@ describe('In an environment without a document (server, SSR)', () => {
 
 		expect(timed.isRunning()).toBe(false);
 		expect(calls).toEqual([]);
+	});
+
+	test('The timed mode arms no timer without a document: nothing keeps the server process alive or fires later', () => {
+		const setTimeoutSpy = vi.spyOn(globalThis, 'setTimeout');
+		const source        = {start: vi.fn(), finish: vi.fn()};
+		const timed         = createTimedFall(source);
+
+		timed.start(1);
+		timed.start(5);
+
+		expect(source.start).toHaveBeenCalledTimes(2);
+		expect(setTimeoutSpy).not.toHaveBeenCalled();
+		expect(timed.isRunning()).toBe(false);
+
+		expect(() => {
+			timed.cancel();
+		}).not.toThrow();
+
+		setTimeoutSpy.mockRestore();
 	});
 
 	test('The CommonJS build dist/seasons-fall.cjs loads through require() and is just as safe without a document', () => {

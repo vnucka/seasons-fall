@@ -1,5 +1,6 @@
 import {afterEach, beforeEach, describe, expect, test, vi} from 'vitest';
 import {createFall} from '../src/createFall.js';
+import {MAX_COUNT} from '../src/particle.js';
 import {getCanvas, getLastContext, installBrowserMocks, runFrame, runFrames, setViewportSize} from './helpers.js';
 
 /** Параметры вида-двойника по умолчанию. */
@@ -83,6 +84,20 @@ describe('fall layer (a custom kind)', () => {
 			createFall(kind).start();
 
 			expect(kind.createParticle).toHaveBeenCalledTimes(102);
+		});
+
+		test('Clamps a huge count to MAX_COUNT instead of creating every requested particle', () => {
+			const kind = createKind();
+			const fall = createFall(kind, {count: 1e6});
+
+			expect(() => {
+				fall.start();
+			}).not.toThrow();
+
+			runFrame(16);
+
+			expect(kind.createParticle).toHaveBeenCalledTimes(MAX_COUNT);
+			expect(getLastRenderedParticles(kind)).toHaveLength(MAX_COUNT);
 		});
 
 		test('Creates the particles spread over the screen when motion is reduced', () => {

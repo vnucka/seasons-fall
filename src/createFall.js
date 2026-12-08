@@ -1,4 +1,4 @@
-import {resolveColorPalette, resolveCount, resolveFps, resolvePixelRatio, resolveSpeedMultiplier, skipUndefinedParams} from './particle.js';
+import {hasDocument, resolveColorPalette, resolveCount, resolveFps, resolvePixelRatio, resolveSpeedMultiplier, skipUndefinedParams} from './particle.js';
 import {createRandomWind} from './wind.js';
 
 /** @typedef {import('./particle.js').Particle} Particle */
@@ -71,11 +71,6 @@ const REDUCED_MOTION_QUERY = '(prefers-reduced-motion: reduce)';
  * У вида без покрова частицы не оседают, а параметр settle ни на что не влияет.
  */
 
-/** Есть ли в окружении документ: осадки рисуются на canvas и не запускаются там, где документа нет (сервер, SSR). */
-const hasDocument = () => {
-	return ('undefined' !== typeof document && 'undefined' !== typeof window);
-};
-
 /**
  * Создать контроллер осадков заданного вида: canvas-слой поверх всей страницы.
  * Частицы всегда начинаются сверху и плавно заполняют экран, без резкого появления.
@@ -83,6 +78,7 @@ const hasDocument = () => {
  * У вида без покрова (createSurface не задан) оседания нет — параметр settle ни на что не влияет.
  * Не зависит от фреймворка: годится для любого приложения.
  * На сервере (без document) start() ничего не делает — безопасно для SSR.
+ * Явный count обрезается до MAX_COUNT, чтобы случайное значение не перегрузило страницу.
  *
  * Обычно используют готовые виды — createSnowFall(), createLeavesFall() и createFluffFall(); сюда передают вид, чтобы собрать свой.
  *
@@ -259,8 +255,11 @@ export const createFall = (kind, initialParams = {}, options = {}) => {
 				return;
 			}
 
-			// Без анимации частицы не упадут сверху — статичный узор показываем сразу по всему экрану
-			particles.push(...Array.from({length: missingCount}, () => kind.createParticle(width, height, params, isReducedMotion)));
+			// Без анимации частицы не упадут сверху — статичный узор показываем сразу по всему экрану.
+			// Частицы создаются по одной: разом через push(...массив) сотни тысяч аргументов упираются в предел движка
+			for (let index = 0; index < missingCount; index++) {
+				particles.push(kind.createParticle(width, height, params, isReducedMotion));
+			}
 		}
 		else if (0 > missingCount) {
 			particles = particles.slice(0, targetCount);

@@ -1,3 +1,5 @@
+import {hasDocument} from './particle.js';
+
 /** Длительность осадков по умолчанию, с. */
 const DEFAULT_DURATION_SECONDS = 10;
 
@@ -24,7 +26,8 @@ const DEFAULT_DURATION_SECONDS = 10;
  *
  * @typedef {Object} TimedFall
  * @property {(durationSeconds?: number) => void} start Запустить осадки на ограниченное время: слой запускается сам,
- * если он ещё не идёт. Повторный вызов перезапускает отсчёт.
+ * если он ещё не идёт. Повторный вызов перезапускает отсчёт. Без document (сервер, SSR) таймер не ставится,
+ * а isRunning() остаётся false — слой там всё равно не запускается.
  * @property {() => void} cancel Отменить запланированное завершение: осадки продолжаются, пока их не остановят.
  * @property {() => boolean} isRunning Идёт ли отсчёт: запланировано ли завершение.
  */
@@ -79,6 +82,12 @@ export const createTimedFall = (source, options = {}) => {
 		cancel();
 
 		source.start();
+
+		if (false === hasDocument()) {
+			// На сервере слой не запускается — завершать нечего, и таймер в процессе Node не нужен
+			return;
+		}
+
 		finishTimerId = setTimeout(() => {
 			finishTimerId = null;
 			source.finish();

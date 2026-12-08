@@ -1,4 +1,4 @@
-/*! seasons-fall v1.1.0 - MIT License - Copyright (c) 2026 Александр Галюк - https://github.com/vnucka/seasons-fall */
+/*! seasons-fall v1.2.0 - MIT License - Copyright (c) 2026 Александр Галюк - https://github.com/vnucka/seasons-fall */
 "use strict";
 var SeasonsFall = (() => {
   var __defProp = Object.defineProperty;
@@ -26,6 +26,7 @@ var SeasonsFall = (() => {
     FLUFF_SHAPES: () => FLUFF_SHAPES,
     LEAF_COLORS: () => LEAF_COLORS,
     LEAF_SHAPES: () => LEAF_SHAPES,
+    MAX_COUNT: () => MAX_COUNT,
     createFall: () => createFall,
     createFluffFall: () => createFluffFall,
     createFluffSprites: () => createFluffSprites,
@@ -55,6 +56,10 @@ var SeasonsFall = (() => {
   var DEFAULT_FPS = 60;
   var MIN_FPS = 20;
   var MAX_FPS = 120;
+  var MAX_COUNT = 2e3;
+  var hasDocument = () => {
+    return "undefined" !== typeof document && "undefined" !== typeof window;
+  };
   var getRandom = (min, max) => {
     return min + Math.random() * (max - min);
   };
@@ -79,7 +84,7 @@ var SeasonsFall = (() => {
   };
   var resolveCount = (count, width, height, density) => {
     if (void 0 !== count) {
-      return Number.isFinite(count) ? Math.max(0, Math.floor(count)) : 0;
+      return Number.isFinite(count) ? Math.min(Math.max(0, Math.floor(count)), MAX_COUNT) : 0;
     }
     const autoCount = width * height / density.particleArea;
     return Math.round(Math.min(density.maxCount, Math.max(density.minCount, autoCount)));
@@ -183,9 +188,6 @@ var SeasonsFall = (() => {
   var WIND_GUST_FREQUENCY = 0.4;
   var WIND_CALM_RATIO = 0.5;
   var REDUCED_MOTION_QUERY = "(prefers-reduced-motion: reduce)";
-  var hasDocument = () => {
-    return "undefined" !== typeof document && "undefined" !== typeof window;
-  };
   var createFall = (kind, initialParams = {}, options = {}) => {
     let params = initialParams;
     let canvas = null;
@@ -233,7 +235,9 @@ var SeasonsFall = (() => {
         if (false === isSpawning) {
           return;
         }
-        particles.push(...Array.from({ length: missingCount }, () => kind.createParticle(width, height, params, isReducedMotion)));
+        for (let index = 0; index < missingCount; index++) {
+          particles.push(kind.createParticle(width, height, params, isReducedMotion));
+        }
       } else if (0 > missingCount) {
         particles = particles.slice(0, targetCount);
       }
@@ -1457,6 +1461,9 @@ var SeasonsFall = (() => {
     const start = (durationSeconds = ((_a) => (_a = options.durationSeconds) != null ? _a : DEFAULT_DURATION_SECONDS)()) => {
       cancel();
       source.start();
+      if (false === hasDocument()) {
+        return;
+      }
       finishTimerId = setTimeout(() => {
         var _a2;
         finishTimerId = null;
