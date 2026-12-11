@@ -464,14 +464,15 @@ export const moveLeaf = (leaf, deltaSeconds, wind, width, height, isSpawning = t
  * @param {CanvasRenderingContext2D} context
  * @param {LeafShape} leaf
  * @param {string} color
+ * @param {number} [opacity] Множитель прозрачности листа: прозрачность слоя при отрисовке (1 — лист со своей прозрачностью).
  */
-export const drawLeaf = (context, leaf, color) => {
+export const drawLeaf = (context, leaf, color, opacity = 1) => {
 	// Видимая ширина листа меняется по перевороту — от 35% до полной
 	const flipWidth = (MIN_FLIP_WIDTH + ((1 - MIN_FLIP_WIDTH) * Math.abs(leaf.flip)));
 	const shape      = (LEAF_SHAPE_TRACERS.get(leaf.shape) ?? OVAL_LEAF);
 	const drawSize   = (leaf.size * shape.scale);
 
-	context.globalAlpha = leaf.opacity;
+	context.globalAlpha = (leaf.opacity * opacity);
 	context.fillStyle   = color;
 	context.save();
 	context.translate(leaf.x, leaf.y);

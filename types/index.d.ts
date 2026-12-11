@@ -40,4 +40,4 @@ export { createSnowFall, snowFallKind } from "./snowFall.js";
 export { createLeavesFall, leavesFallKind, getLeafShapePath, LEAF_COLORS, LEAF_SHAPES } from "./leavesFall.js";
 export { createFluffFall, fluffFallKind, createFluffSprites, FLUFF_DEFAULTS, FLUFF_SHAPES, getFluffShape } from "./fluffFall.js";
 export { createSpriteAtlas, createSpriteCarpet, createSpriteFallKind, resolveSpriteSize } from "./sprite.js";
-export { MAX_COUNT, skipUndefinedParams } from "./particle.js";
+export { MAX_COUNT, resolveOpacity, skipUndefinedParams } from "./particle.js";

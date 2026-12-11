@@ -89,6 +89,41 @@ describe('leaf carpet', () => {
 		expect(context.fillStyle).toBe(PALETTE[1]);
 	});
 
+	test('Draws the whole carpet in its own color when the style sets one', () => {
+		const carpet = createLeafCarpet(1000, {color: '#6b8e21'});
+
+		carpet.deposit(500, createLeaf({colorIndex: 2}));
+		carpet.deposit(700, createLeaf({colorIndex: 5}));
+
+		carpet.render(context, 1000, HEIGHT, PALETTE);
+
+		expect(context.fillStyle).toBe('#6b8e21');
+	});
+
+	test('Fades the carpet by its opacity and still melts its leaves', () => {
+		const carpet = createLeafCarpet(1000, {opacity: 0.5});
+
+		carpet.deposit(500, createLeaf({opacity: 0.8}));
+
+		carpet.render(context, 1000, HEIGHT, PALETTE);
+
+		// Прозрачность легшего листа 0.8, ковра — 0.5
+		expect(context.globalAlpha).toBeCloseTo(0.4, 10);
+	});
+
+	test('update() restyles the carpet on the fly', () => {
+		const carpet = createLeafCarpet(1000);
+
+		carpet.deposit(500, createLeaf({opacity: 1}));
+
+		carpet.update({color: '#6b8e21', opacity: 0.25});
+
+		carpet.render(context, 1000, HEIGHT, PALETTE);
+
+		expect(context.fillStyle).toBe('#6b8e21');
+		expect(context.globalAlpha).toBeCloseTo(0.25, 10);
+	});
+
 	test('A settled leaf keeps its silhouette', () => {
 		const carpet = createLeafCarpet(1000);
 

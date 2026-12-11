@@ -3,7 +3,7 @@ import {createSnowFall, snowFallKind} from '../src/snowFall.js';
 import {leavesFallKind} from '../src/leavesFall.js';
 import {resolveCount} from '../src/particle.js';
 import {createSnowflake, moveSnowflake, SNOW_DEFAULTS} from '../src/snowflake.js';
-import {createContext, getCanvas, getLastContext, installBrowserMocks, isLoopRunning, runFrame, runFrames, setViewportSize} from './helpers.js';
+import {createContext, getCanvas, getLastContext, installBrowserMocks, isLoopRunning, runFrame, runFrames, setViewportSize, trackAlpha} from './helpers.js';
 
 /** Длительность кадра в тестах, мс: равна пределу контроллера, поэтому снежинки летят с полной скоростью. */
 const FRAME_MS = 50;
@@ -94,6 +94,14 @@ describe('snowFallKind', () => {
 			snowFallKind.renderParticles(context, [{x: 10, y: 20, radius: 3, opacity: 1, colorIndex: 4}], ['#ffffff', '#ffcc00']);
 
 			expect(context.fillStyle).toBe('#ffffff');
+		});
+
+		test('Scales every flake opacity by the layer opacity', () => {
+			const context = createContext();
+
+			snowFallKind.renderParticles(context, [{x: 10, y: 20, radius: 3, opacity: 0.8, colorIndex: 0}], ['#ffffff'], 1, 0.5);
+
+			expect(context.globalAlpha).toBeCloseTo(0.4, 10);
 		});
 	});
 
@@ -245,6 +253,35 @@ describe('snow layer', () => {
 		runFrame(16);
 
 		expect(context.fillStyle).toBe('#00ff00');
+	});
+
+	test('Fades the falling flakes by the opacity parameter', () => {
+		// SLOW_SNOW: все снежинки одного размера, поэтому их собственная прозрачность — 1, и alpha равна слою
+		createSnowFall({...SLOW_SNOW, opacity: 0.4}).start();
+
+		const alphas = trackAlpha(getLastContext());
+
+		runFrame(16);
+
+		// Две снежинки под 0.4, затем слой сбрасывает alpha перед покровом
+		expect(alphas).toEqual([0.4, 0.4, 1]);
+	});
+
+	test('update() changes the flake opacity on the fly', () => {
+		const snow = createSnowFall(SLOW_SNOW);
+
+		snow.start();
+
+		const alphas = trackAlpha(getLastContext());
+
+		runFrame(16);
+
+		expect(alphas.slice(0, 2)).toEqual([1, 1]);
+
+		snow.update({opacity: 0.25});
+		runFrame(16 + FRAME_MS);
+
+		expect(alphas.slice(3, 5)).toEqual([0.25, 0.25]);
 	});
 
 	test('Draws nothing above the top edge on the first frame: snow enters the screen from above', () => {
@@ -465,6 +502,26 @@ describe('snow layer', () => {
 		snow.update({zIndex: 5});
 
 		expect(getCanvas().style.zIndex).toBe('5');
+	});
+
+	test('A negative zIndex puts the layer behind the page content', () => {
+		createSnowFall({...SLOW_SNOW, zIndex: -1000}).start();
+
+		expect(getCanvas().style.zIndex).toBe('-1000');
+	});
+
+	test('update() moves the layer behind the content and back', () => {
+		const snow = createSnowFall(SLOW_SNOW);
+
+		snow.start();
+
+		snow.update({zIndex: -1000});
+
+		expect(getCanvas().style.zIndex).toBe('-1000');
+
+		snow.update({zIndex: 1000});
+
+		expect(getCanvas().style.zIndex).toBe('1000');
 	});
 
 	test('Does nothing on stop() and finish() when not started', () => {

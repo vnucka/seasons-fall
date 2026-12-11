@@ -165,3 +165,23 @@ export const getContexts = () => {
 export const getCanvas = () => {
 	return document.querySelector('canvas[aria-hidden="true"]');
 };
+
+/**
+ * Начать записывать присваивания globalAlpha контексту: слой после частиц сбрасывает alpha,
+ * поэтому прозрачность частиц проверяют по последовательности присваиваний, а не по итоговому значению.
+ *
+ * @param {object} context
+ *
+ * @returns {number[]} Присвоенные значения globalAlpha по порядку.
+ */
+export const trackAlpha = (context) => {
+	const alphas = [];
+
+	Object.defineProperty(context, 'globalAlpha', {
+		configurable: true,
+		get: () => (0 === alphas.length ? 1 : alphas.at(-1)),
+		set: (value) => alphas.push(value),
+	});
+
+	return alphas;
+};

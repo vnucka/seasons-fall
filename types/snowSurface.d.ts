@@ -12,6 +12,16 @@ export type SettleParams = {
      * снегопада, поэтому на любой плотности снега остаются отдельные барханы, а не сплошная полоса.
      */
     meltRate?: number | undefined;
+    /**
+     * Цвет покрова (любой CSS-цвет): покров может отличаться от падающих частиц.
+     * По умолчанию — цвет осадков (первый цвет палитры). У ковра из картинок цвет задать нельзя — он рисуется спрайтами частиц.
+     */
+    color?: string | undefined;
+    /**
+     * Прозрачность покрова: 1 — непрозрачен, 0.5 — вполовину прозрачен. Конечные значения обрезаются
+     * до 0…1, всё остальное — как 1. По умолчанию 1.
+     */
+    opacity?: number | undefined;
 };
 /**
  * Интерфейс снежного покрова, на который оседают снежинки.
@@ -34,9 +44,9 @@ export type SnowSurface = {
      */
     melt: (deltaSeconds: number, isFinishing: boolean) => void;
     /**
-     * Нарисовать покров вдоль нижнего края слоя.
+     * Нарисовать покров вдоль нижнего края слоя; defaultColor — цвет осадков, если у покрова свой не задан.
      */
-    render: (context: CanvasRenderingContext2D, width: number, height: number, color: string) => void;
+    render: (context: CanvasRenderingContext2D, width: number, height: number, defaultColor: string) => void;
     /**
      * Есть ли на покрове снег.
      */

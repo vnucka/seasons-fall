@@ -7,7 +7,7 @@ export {createSnowSurface} from './snowSurface.js';
 export {createLeafCarpet} from './leafCarpet.js';
 export {createTimedFall} from './createTimedFall.js';
 export {createRandomWind} from './wind.js';
-export {MAX_COUNT, skipUndefinedParams} from './particle.js';
+export {MAX_COUNT, resolveOpacity, skipUndefinedParams} from './particle.js';
 
 /*
  * Типы для потребителей на TypeScript: JSDoc-типы модулей попадают в d.ts, здесь они переэкспортируются из корня пакета.

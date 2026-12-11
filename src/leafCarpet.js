@@ -1,5 +1,5 @@
 import {drawLeaf} from './leaf.js';
-import {getRandom} from './particle.js';
+import {getRandom, resolveOpacity} from './particle.js';
 import {createSnowSurface} from './snowSurface.js';
 
 /** Максимальная толщина ковра по умолчанию, px. */
@@ -78,6 +78,12 @@ export const createLeafCarpet = (width, params = {}) => {
 	/** Рельеф ковра: толщина по колонкам, таяние, пересчёт при изменении ширины. */
 	const cover = createSnowSurface(width, resolveCarpetParams(params));
 
+	/** Цвет ковра; null — каждый лист своим цветом палитры. */
+	let color = (undefined === params.color ? null : params.color);
+
+	/** Прозрачность ковра. */
+	let opacity = resolveOpacity(params.opacity);
+
 	/**
 	 * Осевшие листья.
 	 *
@@ -119,6 +125,9 @@ export const createLeafCarpet = (width, params = {}) => {
 	 */
 	const update = (newParams) => {
 		cover.update(resolveCarpetParams(newParams));
+
+		color   = (undefined === newParams.color ? null : newParams.color);
+		opacity = resolveOpacity(newParams.opacity);
 	};
 
 	/**
@@ -160,7 +169,7 @@ export const createLeafCarpet = (width, params = {}) => {
 
 			leaf.y       = (height - leaf.top - (leaf.size * GROUND_SINK));
 			leaf.opacity = (leaf.baseOpacity * fade);
-			drawLeaf(context, leaf, palette[leaf.colorIndex % palette.length]);
+			drawLeaf(context, leaf, (null === color ? palette[leaf.colorIndex % palette.length] : color), opacity);
 		}
 	};
 

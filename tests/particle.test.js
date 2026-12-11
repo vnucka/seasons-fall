@@ -1,5 +1,5 @@
 import {afterEach, describe, expect, test, vi} from 'vitest';
-import {MAX_COUNT, moveFallingParticle, pickColorIndex, resolveColorPalette, resolveCount, resolveFps, resolvePixelRatio, resolveRange, resolveSpeedMultiplier, skipUndefinedParams} from '../src/particle.js';
+import {MAX_COUNT, moveFallingParticle, pickColorIndex, resolveColorPalette, resolveCount, resolveFps, resolveOpacity, resolvePixelRatio, resolveRange, resolveSpeedMultiplier, skipUndefinedParams} from '../src/particle.js';
 
 /** Плотность для проверок: одна частица на 10 000 px², от 5 до 1000 штук. */
 const DENSITY = {particleArea: 10000, minCount: 5, maxCount: 1000};
@@ -170,6 +170,29 @@ describe('particle helpers', () => {
 			expect(resolveFps(Number.NaN)).toBe(60);
 			expect(resolveFps(Number.POSITIVE_INFINITY)).toBe(60);
 			expect(resolveFps(Number.NEGATIVE_INFINITY)).toBe(60);
+		});
+	});
+
+	describe('resolveOpacity', () => {
+		test('Undefined means fully opaque', () => {
+			expect(resolveOpacity(undefined)).toBe(1);
+		});
+
+		test('Values between 0 and 1 are used as is', () => {
+			expect(resolveOpacity(0)).toBe(0);
+			expect(resolveOpacity(0.4)).toBe(0.4);
+			expect(resolveOpacity(1)).toBe(1);
+		});
+
+		test('Values outside 0…1 are clamped to it', () => {
+			expect(resolveOpacity(-0.5)).toBe(0);
+			expect(resolveOpacity(2)).toBe(1);
+		});
+
+		test('Non-finite values fall back to 1: a typo must not hide the fall', () => {
+			expect(resolveOpacity(Number.NaN)).toBe(1);
+			expect(resolveOpacity(Number.POSITIVE_INFINITY)).toBe(1);
+			expect(resolveOpacity(Number.NEGATIVE_INFINITY)).toBe(1);
 		});
 	});
 

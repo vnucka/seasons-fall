@@ -1,4 +1,4 @@
-import {hasDocument, resolveColorPalette, resolveCount, resolveFps, resolvePixelRatio, resolveSpeedMultiplier, skipUndefinedParams} from './particle.js';
+import {hasDocument, resolveColorPalette, resolveCount, resolveFps, resolveOpacity, resolvePixelRatio, resolveSpeedMultiplier, skipUndefinedParams} from './particle.js';
 import {createExclusionTracker} from './exclusion.js';
 import {createRandomWind} from './wind.js';
 
@@ -66,9 +66,10 @@ const REDUCED_MOTION_QUERY = '(prefers-reduced-motion: reduce)';
  * со случайными параметрами над верхним краем (или по всей площади — для статичного вида без анимации, isStatic).
  * @property {(particle: T, deltaSeconds: number, wind: number, width: number, height: number, isSpawning: boolean, surface: FallSurface<T>|null) => boolean} moveParticle
  * Сместить частицу на один кадр. false — частица покинула экран и не будет перерождена.
- * @property {(context: CanvasRenderingContext2D, particles: T[], palette: string[], pixelRatio: number) => void} renderParticles Нарисовать
+ * @property {(context: CanvasRenderingContext2D, particles: T[], palette: string[], pixelRatio: number, opacity: number) => void} renderParticles Нарисовать
  * все частицы; цвет частицы — palette[particle.colorIndex % palette.length]; pixelRatio — плотность пикселей слоя
- * (1 — CSS-пиксели, 2 — Retina): нужна виду из картинок, чтобы подобрать спрайты, виду из путей — нет.
+ * (1 — CSS-пиксели, 2 — Retina): нужна виду из картинок, чтобы подобрать спрайты, виду из путей — нет; opacity — прозрачность
+ * слоя (параметр FallParams.opacity, 0…1): множитель прозрачности каждой частицы, вид умножает её при отрисовке.
  * @property {(width: number, settleParams: SettleParams) => FallSurface<T>} [createSurface] Создать то, на что оседают частицы (settle).
  * У вида без покрова частицы не оседают, а параметр settle ни на что не влияет.
  */
@@ -310,10 +311,11 @@ export const createFall = (kind, initialParams = {}, options = {}) => {
 			return;
 		}
 
-		const palette = resolveColorPalette(params.color, kind.defaults.color);
+		const palette      = resolveColorPalette(params.color, kind.defaults.color);
+		const layerOpacity = resolveOpacity(params.opacity);
 
 		context.clearRect(0, 0, width, height);
-		kind.renderParticles(context, particles, palette, pixelRatio);
+		kind.renderParticles(context, particles, palette, pixelRatio, layerOpacity);
 
 		context.globalAlpha = 1;
 		surface?.render(context, width, height, palette, pixelRatio);

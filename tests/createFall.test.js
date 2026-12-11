@@ -761,7 +761,7 @@ describe('fall layer (a custom kind)', () => {
 			fall.start();
 			runFrame(16);
 
-			expect(kind.renderParticles).toHaveBeenLastCalledWith(expect.anything(), expect.any(Array), ['#ff0000', '#00ff00'], 1);
+			expect(kind.renderParticles).toHaveBeenLastCalledWith(expect.anything(), expect.any(Array), ['#ff0000', '#00ff00'], 1, 1);
 		});
 
 		test('Falls back to the kind default color', () => {
@@ -771,7 +771,7 @@ describe('fall layer (a custom kind)', () => {
 			fall.start();
 			runFrame(16);
 
-			expect(kind.renderParticles).toHaveBeenLastCalledWith(expect.anything(), expect.any(Array), ['#ffffff'], 1);
+			expect(kind.renderParticles).toHaveBeenLastCalledWith(expect.anything(), expect.any(Array), ['#ffffff'], 1, 1);
 		});
 
 		test('Recolors the layer on the fly via update()', () => {
@@ -783,7 +783,7 @@ describe('fall layer (a custom kind)', () => {
 			fall.update({color: '#0000ff'});
 			runFrame(32);
 
-			expect(kind.renderParticles).toHaveBeenLastCalledWith(expect.anything(), expect.any(Array), ['#0000ff'], 1);
+			expect(kind.renderParticles).toHaveBeenLastCalledWith(expect.anything(), expect.any(Array), ['#0000ff'], 1, 1);
 		});
 	});
 

@@ -81,9 +81,10 @@ export type FallKind<T> = {
     /**
      * Нарисовать
      * все частицы; цвет частицы — palette[particle.colorIndex % palette.length]; pixelRatio — плотность пикселей слоя
-     * (1 — CSS-пиксели, 2 — Retina): нужна виду из картинок, чтобы подобрать спрайты, виду из путей — нет.
+     * (1 — CSS-пиксели, 2 — Retina): нужна виду из картинок, чтобы подобрать спрайты, виду из путей — нет; opacity — прозрачность
+     * слоя (параметр FallParams.opacity, 0…1): множитель прозрачности каждой частицы, вид умножает её при отрисовке.
      */
-    renderParticles: (context: CanvasRenderingContext2D, particles: T[], palette: string[], pixelRatio: number) => void;
+    renderParticles: (context: CanvasRenderingContext2D, particles: T[], palette: string[], pixelRatio: number, opacity: number) => void;
     /**
      * Создать то, на что оседают частицы (settle).
      * У вида без покрова частицы не оседают, а параметр settle ни на что не влияет.

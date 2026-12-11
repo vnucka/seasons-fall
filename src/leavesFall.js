@@ -41,15 +41,18 @@ export const leavesFallKind = {
 	density:  LEAF_DENSITY,
 
 	/**
-	 * Нарисовать все листья: каждый — сплошным силуэтом своего очертания, в повороте и с переворотом.
+	 * Нарисовать все листья: каждый — сплошным силуэтом своего очертания, в повороте и с переворотом;
+	 * прозрачность умножается на прозрачность слоя.
 	 *
 	 * @param {CanvasRenderingContext2D} context
 	 * @param {import('./leaf.js').Leaf[]} leaves
 	 * @param {string[]} palette
+	 * @param {number} [_pixelRatio] Не используется: листья рисуются путями в CSS-пикселях.
+	 * @param {number} [opacity] Прозрачность слоя (параметр opacity), множитель прозрачности листа.
 	 */
-	renderParticles: (context, leaves, palette) => {
+	renderParticles: (context, leaves, palette, _pixelRatio = 1, opacity = 1) => {
 		for (const leaf of leaves) {
-			drawLeaf(context, leaf, palette[leaf.colorIndex % palette.length]);
+			drawLeaf(context, leaf, palette[leaf.colorIndex % palette.length], opacity);
 		}
 	},
 

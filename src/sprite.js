@@ -1,4 +1,4 @@
-import {getRandom, moveFallingParticle, pickColorIndex, resolveColorPalette, resolveRange} from './particle.js';
+import {getRandom, moveFallingParticle, pickColorIndex, resolveColorPalette, resolveOpacity, resolveRange} from './particle.js';
 import {createSnowSurface} from './snowSurface.js';
 
 /** @typedef {import('./particle.js').KindDefaults} KindDefaults */
@@ -267,8 +267,9 @@ export const moveSpriteParticle = (particle, deltaSeconds, wind, width, height, 
  * @param {string[]} palette
  * @param {SpriteAtlas} atlas
  * @param {number} [pixelRatio] Плотность пикселей слоя; по умолчанию 1 — как у слоя по умолчанию.
+ * @param {number} [opacity] Прозрачность слоя (параметр opacity), множитель прозрачности частицы.
  */
-export const renderSprites = (context, particles, palette, atlas, pixelRatio = 1) => {
+export const renderSprites = (context, particles, palette, atlas, pixelRatio = 1, opacity = 1) => {
 	for (const particle of particles) {
 		const size    = (particle.radius * 2);
 		const sprites = atlas.resolve(palette[particle.colorIndex % palette.length], (size * pixelRatio), pixelRatio);
@@ -279,7 +280,7 @@ export const renderSprites = (context, particles, palette, atlas, pixelRatio = 1
 
 		const index = Math.max(0, Math.min((sprites.length - 1), Math.floor(particle.spritePick * sprites.length)));
 
-		context.globalAlpha = particle.opacity;
+		context.globalAlpha = (particle.opacity * opacity);
 		context.save();
 		context.translate(particle.x, particle.y);
 		context.rotate(particle.rotation);
@@ -375,6 +376,9 @@ export const createSpriteCarpet = (width, params, atlas) => {
 	/** Рельеф ковра: толщина по колонкам, таяние, пересчёт при изменении ширины. */
 	const cover = createSnowSurface(width, resolveCarpetParams(params));
 
+	/** Прозрачность ковра; цвет ковра задать нельзя — частицы рисуются своими картинками, они не перекрашиваются. */
+	let opacity = resolveOpacity(params.opacity);
+
 	/**
 	 * Осевшие частицы.
 	 *
@@ -416,6 +420,8 @@ export const createSpriteCarpet = (width, params, atlas) => {
 	 */
 	const update = (newParams) => {
 		cover.update(resolveCarpetParams(newParams));
+
+		opacity = resolveOpacity(newParams.opacity);
 	};
 
 	/**
@@ -467,7 +473,7 @@ export const createSpriteCarpet = (width, params, atlas) => {
 			sprite.y       = (layerHeight - sprite.top - (sprite.size * CARPET_GROUND_SINK));
 			sprite.opacity = (sprite.baseOpacity * fade);
 
-			context.globalAlpha = sprite.opacity;
+			context.globalAlpha = (sprite.opacity * opacity);
 			context.save();
 			context.translate(sprite.x, sprite.y);
 			context.rotate(sprite.rotation);
@@ -531,7 +537,7 @@ export const createSpriteFallKind = ({id, defaults, density, sprites, motion = {
 		moveParticle:   moveSpriteParticle,
 
 		/** Нарисовать все частицы их спрайтами — в повороте и со своей прозрачностью, спрайты под плотность пикселей слоя. */
-		renderParticles: (context, particles, palette, pixelRatio = 1) => renderSprites(context, particles, palette, atlas, pixelRatio),
+		renderParticles: (context, particles, palette, pixelRatio = 1, opacity = 1) => renderSprites(context, particles, palette, atlas, pixelRatio, opacity),
 
 		/** На что частицы оседают при settle: ковёр из картинок (по умолчанию), снежные «барханы» либо ничего. */
 		createSurface: ('carpet' === surface

@@ -1,4 +1,4 @@
-/*! seasons-fall v1.3.0 - MIT License - Copyright (c) 2026 Александр Галюк - https://github.com/vnucka/seasons-fall */
+/*! seasons-fall v1.4.0 - MIT License - Copyright (c) 2026 Александр Галюк - https://github.com/vnucka/seasons-fall */
 "use strict";
 var SeasonsFall = (() => {
   var __defProp = Object.defineProperty;
@@ -43,6 +43,7 @@ var SeasonsFall = (() => {
     getFluffShape: () => getFluffShape,
     getLeafShapePath: () => getLeafShapePath,
     leavesFallKind: () => leavesFallKind,
+    resolveOpacity: () => resolveOpacity,
     resolveSpriteSize: () => resolveSpriteSize,
     skipUndefinedParams: () => skipUndefinedParams,
     snowFallKind: () => snowFallKind
@@ -56,6 +57,7 @@ var SeasonsFall = (() => {
   var DEFAULT_FPS = 60;
   var MIN_FPS = 20;
   var MAX_FPS = 120;
+  var DEFAULT_OPACITY = 1;
   var MAX_COUNT = 2e3;
   var hasDocument = () => {
     return "undefined" !== typeof document && "undefined" !== typeof window;
@@ -77,6 +79,10 @@ var SeasonsFall = (() => {
   var resolveFps = (fps) => {
     const value = fps != null ? fps : DEFAULT_FPS;
     return Number.isFinite(value) && 0 < value ? Math.min(Math.max(value, MIN_FPS), MAX_FPS) : DEFAULT_FPS;
+  };
+  var resolveOpacity = (opacity) => {
+    const value = opacity != null ? opacity : DEFAULT_OPACITY;
+    return Number.isFinite(value) ? Math.min(Math.max(value, 0), DEFAULT_OPACITY) : DEFAULT_OPACITY;
   };
   var skipUndefinedParams = (params) => {
     const definedEntries = Object.entries(params).filter(([, value]) => void 0 !== value);
@@ -353,8 +359,9 @@ var SeasonsFall = (() => {
         return;
       }
       const palette = resolveColorPalette(params.color, kind.defaults.color);
+      const layerOpacity = resolveOpacity(params.opacity);
       context.clearRect(0, 0, width, height);
-      kind.renderParticles(context, particles, palette, pixelRatio);
+      kind.renderParticles(context, particles, palette, pixelRatio, layerOpacity);
       context.globalAlpha = 1;
       surface == null ? void 0 : surface.render(context, width, height, palette, pixelRatio);
       for (const rect of (_a = exclusion == null ? void 0 : exclusion.getRects(width, height)) != null ? _a : []) {
@@ -670,6 +677,8 @@ var SeasonsFall = (() => {
     var _a;
     let maxHeight = Math.max(0, (_a = params.maxHeight) != null ? _a : DEFAULT_MAX_HEIGHT);
     let meltRate = void 0 === params.meltRate ? null : Math.max(0, params.meltRate);
+    let color = void 0 === params.color ? null : params.color;
+    let opacity = resolveOpacity(params.opacity);
     let heights = new Float32Array(Math.max(1, Math.round(width)));
     let inflow = 0;
     let pendingArea = 0;
@@ -701,6 +710,8 @@ var SeasonsFall = (() => {
       var _a2;
       maxHeight = Math.max(0, (_a2 = newParams.maxHeight) != null ? _a2 : DEFAULT_MAX_HEIGHT);
       meltRate = void 0 === newParams.meltRate ? null : Math.max(0, newParams.meltRate);
+      color = void 0 === newParams.color ? null : newParams.color;
+      opacity = resolveOpacity(newParams.opacity);
       depthGradient = null;
       depthGradientHeight = -1;
     };
@@ -737,11 +748,11 @@ var SeasonsFall = (() => {
       }
       return depthGradient;
     };
-    const render = (context, width2, height, color) => {
+    const render = (context, width2, height, defaultColor) => {
       if (isEmpty()) {
         return;
       }
-      context.globalAlpha = 1;
+      context.globalAlpha = opacity;
       context.beginPath();
       context.moveTo(-1, height);
       context.lineTo(-1, height - heights[0]);
@@ -750,10 +761,11 @@ var SeasonsFall = (() => {
       }
       context.lineTo(width2 + 1, height);
       context.closePath();
-      context.fillStyle = color;
+      context.fillStyle = null === color ? defaultColor : color;
       context.fill();
       context.fillStyle = ensureDepthGradient(context, height);
       context.fill();
+      context.globalAlpha = 1;
     };
     const resize = (newWidth) => {
       const next = new Float32Array(Math.max(1, Math.round(newWidth)));
@@ -790,15 +802,17 @@ var SeasonsFall = (() => {
     defaults: SNOW_DEFAULTS,
     density: SNOW_DENSITY,
     /**
-     * Нарисовать все снежинки кругами их цветов.
+     * Нарисовать все снежинки кругами их цветов; прозрачность каждой умножается на прозрачность слоя.
      *
      * @param {CanvasRenderingContext2D} context
      * @param {import('./snowflake.js').Snowflake[]} flakes
      * @param {string[]} palette
+     * @param {number} [_pixelRatio] Не используется: снег рисуется в CSS-пикселях.
+     * @param {number} [opacity] Прозрачность слоя (параметр opacity), множитель прозрачности снежинки.
      */
-    renderParticles: (context, flakes, palette) => {
+    renderParticles: (context, flakes, palette, _pixelRatio = 1, opacity = 1) => {
       for (const flake of flakes) {
-        context.globalAlpha = flake.opacity;
+        context.globalAlpha = flake.opacity * opacity;
         context.fillStyle = palette[flake.colorIndex % palette.length];
         context.beginPath();
         context.arc(flake.x, flake.y, flake.radius, 0, 2 * Math.PI);
@@ -1013,12 +1027,12 @@ var SeasonsFall = (() => {
     leaf.flip = Math.cos(leaf.flipPhase);
     return moveFallingParticle(leaf, deltaSeconds, wind, width, height, isSpawning, surface);
   };
-  var drawLeaf = (context, leaf, color) => {
+  var drawLeaf = (context, leaf, color, opacity = 1) => {
     var _a;
     const flipWidth = MIN_FLIP_WIDTH + (1 - MIN_FLIP_WIDTH) * Math.abs(leaf.flip);
     const shape = (_a = LEAF_SHAPE_TRACERS.get(leaf.shape)) != null ? _a : OVAL_LEAF;
     const drawSize = leaf.size * shape.scale;
-    context.globalAlpha = leaf.opacity;
+    context.globalAlpha = leaf.opacity * opacity;
     context.fillStyle = color;
     context.save();
     context.translate(leaf.x, leaf.y);
@@ -1063,6 +1077,8 @@ var SeasonsFall = (() => {
   };
   var createLeafCarpet = (width, params = {}) => {
     const cover = createSnowSurface(width, resolveCarpetParams(params));
+    let color = void 0 === params.color ? null : params.color;
+    let opacity = resolveOpacity(params.opacity);
     let leaves = [];
     const deposit = (x, leaf) => {
       cover.deposit(x, LEAF_DEPOSIT_SIZE);
@@ -1084,6 +1100,8 @@ var SeasonsFall = (() => {
     };
     const update = (newParams) => {
       cover.update(resolveCarpetParams(newParams));
+      color = void 0 === newParams.color ? null : newParams.color;
+      opacity = resolveOpacity(newParams.opacity);
     };
     const melt = (deltaSeconds, isFinishing) => {
       cover.melt(deltaSeconds, isFinishing);
@@ -1104,7 +1122,7 @@ var SeasonsFall = (() => {
         const fade = Math.min(1, Math.max(0, (coverHeight - (leaf.top - FADE_HEIGHT)) / FADE_HEIGHT));
         leaf.y = height - leaf.top - leaf.size * GROUND_SINK;
         leaf.opacity = leaf.baseOpacity * fade;
-        drawLeaf(context, leaf, palette[leaf.colorIndex % palette.length]);
+        drawLeaf(context, leaf, null === color ? palette[leaf.colorIndex % palette.length] : color, opacity);
       }
     };
     const resize = (newWidth) => {
@@ -1136,15 +1154,18 @@ var SeasonsFall = (() => {
     defaults: LEAF_DEFAULTS,
     density: LEAF_DENSITY,
     /**
-     * Нарисовать все листья: каждый — сплошным силуэтом своего очертания, в повороте и с переворотом.
+     * Нарисовать все листья: каждый — сплошным силуэтом своего очертания, в повороте и с переворотом;
+     * прозрачность умножается на прозрачность слоя.
      *
      * @param {CanvasRenderingContext2D} context
      * @param {import('./leaf.js').Leaf[]} leaves
      * @param {string[]} palette
+     * @param {number} [_pixelRatio] Не используется: листья рисуются путями в CSS-пикселях.
+     * @param {number} [opacity] Прозрачность слоя (параметр opacity), множитель прозрачности листа.
      */
-    renderParticles: (context, leaves, palette) => {
+    renderParticles: (context, leaves, palette, _pixelRatio = 1, opacity = 1) => {
       for (const leaf of leaves) {
-        drawLeaf(context, leaf, palette[leaf.colorIndex % palette.length]);
+        drawLeaf(context, leaf, palette[leaf.colorIndex % palette.length], opacity);
       }
     },
     createParticle: createLeaf,
@@ -1408,7 +1429,7 @@ var SeasonsFall = (() => {
     particle.rotation = particle.rotation + particle.rotationSpeed * deltaSeconds;
     return moveFallingParticle(particle, deltaSeconds, wind, width, height, isSpawning, surface);
   };
-  var renderSprites = (context, particles, palette, atlas, pixelRatio = 1) => {
+  var renderSprites = (context, particles, palette, atlas, pixelRatio = 1, opacity = 1) => {
     for (const particle of particles) {
       const size = particle.radius * 2;
       const sprites = atlas.resolve(palette[particle.colorIndex % palette.length], size * pixelRatio, pixelRatio);
@@ -1416,7 +1437,7 @@ var SeasonsFall = (() => {
         continue;
       }
       const index = Math.max(0, Math.min(sprites.length - 1, Math.floor(particle.spritePick * sprites.length)));
-      context.globalAlpha = particle.opacity;
+      context.globalAlpha = particle.opacity * opacity;
       context.save();
       context.translate(particle.x, particle.y);
       context.rotate(particle.rotation);
@@ -1448,6 +1469,7 @@ var SeasonsFall = (() => {
   };
   var createSpriteCarpet = (width, params, atlas) => {
     const cover = createSnowSurface(width, resolveCarpetParams2(params));
+    let opacity = resolveOpacity(params.opacity);
     let settled = [];
     const deposit = (x, particle) => {
       cover.deposit(x, CARPET_DEPOSIT_SIZE);
@@ -1469,6 +1491,7 @@ var SeasonsFall = (() => {
     };
     const update = (newParams) => {
       cover.update(resolveCarpetParams2(newParams));
+      opacity = resolveOpacity(newParams.opacity);
     };
     const melt = (deltaSeconds, isFinishing) => {
       cover.melt(deltaSeconds, isFinishing);
@@ -1494,7 +1517,7 @@ var SeasonsFall = (() => {
         const index = Math.max(0, Math.min(sprites.length - 1, Math.floor(sprite.spritePick * sprites.length)));
         sprite.y = layerHeight - sprite.top - sprite.size * CARPET_GROUND_SINK;
         sprite.opacity = sprite.baseOpacity * fade;
-        context.globalAlpha = sprite.opacity;
+        context.globalAlpha = sprite.opacity * opacity;
         context.save();
         context.translate(sprite.x, sprite.y);
         context.rotate(sprite.rotation);
@@ -1526,7 +1549,7 @@ var SeasonsFall = (() => {
       createParticle: createSpriteParticleFactory({ defaults, motion }),
       moveParticle: moveSpriteParticle,
       /** Нарисовать все частицы их спрайтами — в повороте и со своей прозрачностью, спрайты под плотность пикселей слоя. */
-      renderParticles: (context, particles, palette, pixelRatio = 1) => renderSprites(context, particles, palette, atlas, pixelRatio),
+      renderParticles: (context, particles, palette, pixelRatio = 1, opacity = 1) => renderSprites(context, particles, palette, atlas, pixelRatio, opacity),
       /** На что частицы оседают при settle: ковёр из картинок (по умолчанию), снежные «барханы» либо ничего. */
       createSurface: "carpet" === surface ? (width, settleParams) => createSpriteCarpet(width, settleParams, atlas) : "drifts" === surface ? createSpriteSurface : void 0
     };

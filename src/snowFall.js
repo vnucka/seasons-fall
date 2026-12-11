@@ -33,15 +33,17 @@ export const snowFallKind = {
 	density:  SNOW_DENSITY,
 
 	/**
-	 * Нарисовать все снежинки кругами их цветов.
+	 * Нарисовать все снежинки кругами их цветов; прозрачность каждой умножается на прозрачность слоя.
 	 *
 	 * @param {CanvasRenderingContext2D} context
 	 * @param {import('./snowflake.js').Snowflake[]} flakes
 	 * @param {string[]} palette
+	 * @param {number} [_pixelRatio] Не используется: снег рисуется в CSS-пикселях.
+	 * @param {number} [opacity] Прозрачность слоя (параметр opacity), множитель прозрачности снежинки.
 	 */
-	renderParticles: (context, flakes, palette) => {
+	renderParticles: (context, flakes, palette, _pixelRatio = 1, opacity = 1) => {
 		for (const flake of flakes) {
-			context.globalAlpha = flake.opacity;
+			context.globalAlpha = (flake.opacity * opacity);
 			context.fillStyle   = palette[flake.colorIndex % palette.length];
 			context.beginPath();
 			context.arc(flake.x, flake.y, flake.radius, 0, (2 * Math.PI));

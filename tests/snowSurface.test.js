@@ -272,6 +272,61 @@ describe('snow surface', () => {
 
 			expect(context.createLinearGradient).toHaveBeenCalledTimes(2);
 		});
+
+		test('Fills with its own color when the cover style sets one', () => {
+			const surface = createSnowSurface(100, {meltRate: 0, color: '#dbeafe'});
+			const {context} = createMockContext();
+
+			// Заливки идут подряд: запоминаем fillStyle в момент каждой
+			const styles = [];
+
+			context.fill.mockImplementation(() => styles.push(context.fillStyle));
+
+			surface.deposit(50, 2);
+			surface.render(context, 100, 500, '#ffffff');
+
+			// Первая заливка — своим цветом, а не цветом осадков; вторая — затемнение у земли
+			expect(styles).toEqual(['#dbeafe', context.createLinearGradient.mock.results[0].value]);
+		});
+
+		test('Draws the cover with its own opacity and restores the context after', () => {
+			const surface = createSnowSurface(100, {meltRate: 0, opacity: 0.5});
+			const {context} = createMockContext();
+
+			// Заливки проходят под слоем заданной прозрачности: фиксируем alpha в момент каждой
+			const alphas = [];
+
+			context.fill.mockImplementation(() => alphas.push(context.globalAlpha));
+
+			surface.deposit(50, 2);
+			surface.render(context, 100, 500, '#ffffff');
+
+			expect(alphas).toEqual([0.5, 0.5]);
+			expect(context.globalAlpha).toBe(1);
+		});
+
+		test('update() restyles the cover on the fly and unset style falls back to defaults', () => {
+			const surface = createSnowSurface(100, {meltRate: 0});
+			const {context} = createMockContext();
+
+			// Запоминаем и цвет, и alpha каждой заливки
+			const paints = [];
+
+			context.fill.mockImplementation(() => paints.push([context.fillStyle, context.globalAlpha]));
+
+			surface.deposit(50, 2);
+
+			surface.update({meltRate: 0, color: '#dbeafe', opacity: 0.25});
+			surface.render(context, 100, 500, '#ffffff');
+
+			// Без своих настроек — снова цвет осадков и полная непрозрачность
+			surface.update({meltRate: 0});
+			surface.render(context, 100, 500, '#ffffff');
+
+			expect(paints[0][0]).toBe('#dbeafe');
+			expect(paints.map(([, alpha]) => alpha)).toEqual([0.25, 0.25, 1, 1]);
+			expect(paints[2][0]).toBe('#ffffff');
+		});
 	});
 
 	test('Full cycle: dunes grow, then melt away after the snow stops', () => {

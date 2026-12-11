@@ -1,3 +1,5 @@
+import {resolveOpacity} from './particle.js';
+
 /** Максимальная толщина снежного покрова по умолчанию, px. */
 const DEFAULT_MAX_HEIGHT = 48;
 
@@ -35,6 +37,10 @@ const DEPOSIT_SPREAD = Math.ceil(DEPOSIT_SIGMA * 2.5);
  * @property {number} [maxHeight] Максимальная толщина покрова, px: выше снег не растёт, чтобы не закрывать контент. По умолчанию 48.
  * @property {number} [meltRate] Скорость таяния покрова, px/с. По умолчанию подбирается сама — пропорционально интенсивности
  * снегопада, поэтому на любой плотности снега остаются отдельные барханы, а не сплошная полоса.
+ * @property {string} [color] Цвет покрова (любой CSS-цвет): покров может отличаться от падающих частиц.
+ * По умолчанию — цвет осадков (первый цвет палитры). У ковра из картинок цвет задать нельзя — он рисуется спрайтами частиц.
+ * @property {number} [opacity] Прозрачность покрова: 1 — непрозрачен, 0.5 — вполовину прозрачен. Конечные значения обрезаются
+ * до 0…1, всё остальное — как 1. По умолчанию 1.
  */
 
 /**
@@ -45,7 +51,7 @@ const DEPOSIT_SPREAD = Math.ceil(DEPOSIT_SIGMA * 2.5);
  * @property {(x: number, size: number) => void} deposit Снежинка радиусом size осела в колонке x: оставить на покрове бугорок.
  * @property {(params: SettleParams) => void} update Заменить настройки оседания (не заданные — по умолчанию).
  * @property {(deltaSeconds: number, isFinishing: boolean) => void} melt Растаять за deltaSeconds; когда снег закончился (isFinishing), покров тает быстрее.
- * @property {(context: CanvasRenderingContext2D, width: number, height: number, color: string) => void} render Нарисовать покров вдоль нижнего края слоя.
+ * @property {(context: CanvasRenderingContext2D, width: number, height: number, defaultColor: string) => void} render Нарисовать покров вдоль нижнего края слоя; defaultColor — цвет осадков, если у покрова свой не задан.
  * @property {() => boolean} isEmpty Есть ли на покрове снег.
  * @property {(width: number) => void} resize Подогнать покров под новую ширину экрана, сохранив осевший снег.
  */
@@ -70,6 +76,12 @@ export const createSnowSurface = (width, params = {}) => {
 
 	/** Скорость таяния, px/с; null — подбирается по интенсивности снегопада. */
 	let meltRate = (undefined === params.meltRate ? null : Math.max(0, params.meltRate));
+
+	/** Цвет покрова; null — цвет осадков (первый цвет палитры). */
+	let color = (undefined === params.color ? null : params.color);
+
+	/** Прозрачность покрова. */
+	let opacity = resolveOpacity(params.opacity);
 
 	/** Толщина снега по колонкам, px. */
 	let heights = new Float32Array(Math.max(1, Math.round(width)));
@@ -148,6 +160,8 @@ export const createSnowSurface = (width, params = {}) => {
 	const update = (newParams) => {
 		maxHeight           = Math.max(0, (newParams.maxHeight ?? DEFAULT_MAX_HEIGHT));
 		meltRate            = (undefined === newParams.meltRate ? null : Math.max(0, newParams.meltRate));
+		color               = (undefined === newParams.color ? null : newParams.color);
+		opacity             = resolveOpacity(newParams.opacity);
 		depthGradient       = null;
 		depthGradientHeight = -1;
 	};
@@ -216,19 +230,20 @@ export const createSnowSurface = (width, params = {}) => {
 	};
 
 	/**
-	 * Нарисовать покров вдоль нижнего края слоя: контур по толщинам, заливка цветом снега и лёгкое затемнение у земли.
+	 * Нарисовать покров вдоль нижнего края слоя: контур по толщинам, заливка цветом покрова (своим либо цветом осадков)
+	 * и лёгкое затемнение у земли; всё — с прозрачностью покрова.
 	 *
 	 * @param {CanvasRenderingContext2D} context
 	 * @param {number} width
 	 * @param {number} height
-	 * @param {string} color
+	 * @param {string} defaultColor Цвет покрова по умолчанию — цвет осадков (первый цвет палитры)
 	 */
-	const render = (context, width, height, color) => {
+	const render = (context, width, height, defaultColor) => {
 		if (isEmpty()) {
 			return;
 		}
 
-		context.globalAlpha = 1;
+		context.globalAlpha = opacity;
 		context.beginPath();
 		context.moveTo((-1), height);
 		context.lineTo((-1), (height - heights[0]));
@@ -239,10 +254,11 @@ export const createSnowSurface = (width, params = {}) => {
 
 		context.lineTo((width + 1), height);
 		context.closePath();
-		context.fillStyle = color;
+		context.fillStyle = (null === color ? defaultColor : color);
 		context.fill();
 		context.fillStyle = ensureDepthGradient(context, height);
 		context.fill();
+		context.globalAlpha = 1;
 	};
 
 	/**

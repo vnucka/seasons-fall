@@ -5,12 +5,15 @@
 	<meta name="viewport" content="width=device-width, initial-scale=1">
 	<title>seasons-fall — снег, листья и пух без фреймворка</title>
 	<style>
+		html {
+			background: linear-gradient(180deg, #0b3d91 0%, #1d6fd1 100%);
+		}
+
 		body {
 			margin: 0;
 			min-height: 100vh;
 			font: 16px/1.5 system-ui, sans-serif;
 			color: #1f2933;
-			background: linear-gradient(180deg, #0b3d91 0%, #1d6fd1 100%);
 		}
 
 		main {
@@ -35,6 +38,11 @@
 			color: #dbeafe;
 		}
 
+		/* Последний абзац в карточке: нижний отступ уже даёт padding карточки */
+		section > p:last-child {
+			margin-bottom: 0;
+		}
+
 		code {
 			padding: 2px 6px;
 			border-radius: 4px;
@@ -47,6 +55,8 @@
 			padding: 16px;
 			border: 1px solid rgba(255, 255, 255, 0.25);
 			border-radius: 12px;
+			/* Карточки всегда на синем: текст в них белый, на светлом фоне страницы он бы исчез */
+			background: #0b3d91;
 		}
 
 		.controls {
@@ -122,12 +132,25 @@
 			color: #1f2933;
 			background: #fff;
 		}
+
+		/* Пипетка цвета: вид как у select, чтобы не выбивалась из строк управления */
+		input[type="color"] {
+			width: 48px;
+			height: 34px;
+			padding: 2px;
+			border: 2px solid #fff;
+			border-radius: 8px;
+			background: #fff;
+			cursor: pointer;
+		}
 	</style>
 </head>
 <body>
 	<main>
-		<h1>Снег, листья и пух без фреймворка</h1>
-		<p>Глобальная сборка <code>dist/seasons-fall.global.js</code>: один тег <code>&lt;script&gt;</code>, глобал <code>SeasonsFall</code>, никаких зависимостей. Виды независимы — могут идти одновременно.</p>
+		<section>
+			<h1>Снег, листья и пух без фреймворка</h1>
+			<p>Глобальная сборка <code>dist/seasons-fall.global.js</code>: один тег <code>&lt;script&gt;</code>, глобал <code>SeasonsFall</code>, никаких зависимостей. Виды независимы — могут идти одновременно.</p>
+		</section>
 
 		<section>
 			<h2>Снег</h2>
@@ -216,6 +239,40 @@
 						<option value="120">120</option>
 					</select>
 				</label>
+			</div>
+		</section>
+		<section>
+			<h2>Стили: падающие частицы и покров</h2>
+			<p>Прозрачность частиц (<code>opacity</code>), их цвет (<code>color</code>) и стиль покрова (<code>settle.color</code>, <code>settle.opacity</code>) настраиваются раздельно: снег может лететь голубоватым и бледным, а «барханы» лежать плотными и своим цветом. Включите снег с оседанием и поиграйте ползунками.</p>
+			<div class="controls">
+				<label>Прозрачность частиц
+					<input id="fall-opacity" type="range" min="0.1" max="1" step="0.05" value="1">
+					<span id="fall-opacity-value">1</span>
+				</label>
+			</div>
+			<div class="controls">
+				<label><input id="fall-color-toggle" type="checkbox"> Частицы своим цветом
+					<input id="fall-color" type="color" value="#dbeafe" disabled>
+				</label>
+				<label><input id="bg-color-toggle" type="checkbox"> Фон страницы своим цветом
+					<input id="bg-color" type="color" value="#15509e" disabled>
+				</label>
+			</div>
+			<div class="controls">
+				<label>«Барханы» своим цветом
+					<input id="snow-cover-color" type="color" value="#a5d8ff">
+				</label>
+				<label>их прозрачность
+					<input id="snow-cover-opacity" type="range" min="0.2" max="1" step="0.05" value="1">
+					<span id="snow-cover-opacity-value">1</span>
+				</label>
+			</div>
+		</section>
+		<section>
+			<h2>Осадки за контентом: <code>zIndex</code></h2>
+			<p>Отрицательный <code>zIndex</code> убирает слой вместе с покровом за контент — альтернатива <code>exclude</code>, когда под осадками должен быть весь контент. Фон страницы намеренно задан на <code>html</code>, а не на <code>body</code>: крашеный <code>body</code> рисовался бы поверх слоя с отрицательным z-index, и фоновые осадки исчезали бы.</p>
+			<div class="controls">
+				<label><input id="background-mode" type="checkbox"> Слой за контентом (<code>zIndex: -1000</code>)</label>
 			</div>
 		</section>
 		<section>
@@ -379,6 +436,74 @@
 			fps.addEventListener('change', function () {
 				falls.forEach(function (fall) {
 					fall.update({fps: Number(fps.value)});
+				});
+			});
+
+			// Стили: прозрачность падающих частиц - общая для трёх слоёв
+			var fallOpacity = document.getElementById('fall-opacity');
+
+			fallOpacity.addEventListener('input', function () {
+				document.getElementById('fall-opacity-value').textContent = fallOpacity.value;
+
+				falls.forEach(function (fall) {
+					fall.update({opacity: Number(fallOpacity.value)});
+				});
+			});
+
+			// Цвет частиц: свой единый цвет либо, когда выключено, палитра вида - пустой список для ядра значит «палитра по умолчанию»
+			var fallColorToggle = document.getElementById('fall-color-toggle');
+			var fallColor       = document.getElementById('fall-color');
+
+			var applyFallColor = function () {
+				fallColor.disabled = !fallColorToggle.checked;
+
+				falls.forEach(function (fall) {
+					fall.update({color: (fallColorToggle.checked ? fallColor.value : [])});
+				});
+			};
+
+			fallColorToggle.addEventListener('change', applyFallColor);
+			fallColor.addEventListener('input', applyFallColor);
+
+			// Фон страницы: градиент задан на html, его и подменяем своим цветом; пустое значение возвращает градиент из CSS
+			var bgColorToggle = document.getElementById('bg-color-toggle');
+			var bgColor       = document.getElementById('bg-color');
+
+			var applyBgColor = function () {
+				bgColor.disabled = !bgColorToggle.checked;
+
+				document.documentElement.style.background = (bgColorToggle.checked ? bgColor.value : '');
+			};
+
+			bgColorToggle.addEventListener('change', applyBgColor);
+			bgColor.addEventListener('input', applyBgColor);
+
+			// Стиль снежного покрова: свой цвет и прозрачность применяются, только когда оседание включено.
+			// Слушатель навешан после wireControls - он идёт последним и перетирает settle: true объектом со стилем
+			var snowSettleBox = document.getElementById('snow-settle');
+			var coverColor    = document.getElementById('snow-cover-color');
+			var coverOpacity  = document.getElementById('snow-cover-opacity');
+
+			var applySnowSettle = function () {
+				document.getElementById('snow-cover-opacity-value').textContent = coverOpacity.value;
+
+				snow.update({
+					settle: (snowSettleBox.checked
+						? {color: coverColor.value, opacity: Number(coverOpacity.value)}
+						: false),
+				});
+			};
+
+			snowSettleBox.addEventListener('change', applySnowSettle);
+			coverColor.addEventListener('input', applySnowSettle);
+			coverOpacity.addEventListener('input', applySnowSettle);
+
+			// Фоновый режим: с отрицательным z-index осадки и покров уходят за весь контент
+			var backgroundMode = document.getElementById('background-mode');
+
+			backgroundMode.addEventListener('change', function () {
+				falls.forEach(function (fall) {
+					fall.update({zIndex: (backgroundMode.checked ? -1000 : 1000)});
 				});
 			});
 

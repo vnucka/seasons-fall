@@ -20,7 +20,7 @@ export const LEAF_SHAPES: LeafShapeId[];
 export const LEAF_DEFAULTS: import("./particle.js").KindDefaults;
 export function createLeaf(width: number, height: number, params: LeafParams, isStatic: boolean): Leaf;
 export function moveLeaf(leaf: Leaf, deltaSeconds: number, wind: number, width: number, height: number, isSpawning?: boolean, surface?: import("./particle.js").FallSurface<Leaf> | null): boolean;
-export function drawLeaf(context: CanvasRenderingContext2D, leaf: LeafShape, color: string): void;
+export function drawLeaf(context: CanvasRenderingContext2D, leaf: LeafShape, color: string, opacity?: number): void;
 export function getLeafShapePath(shape: LeafShapeId): string;
 /**
  * Идентификатор силуэта листа: `oval` — округлый лист, `maple` — клён, `oak` — дуб с округлыми лопастями,

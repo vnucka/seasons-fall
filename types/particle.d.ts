@@ -12,6 +12,7 @@ export function resolveRange(min: number, max: number): [number, number];
 export function resolveSpeedMultiplier(multiplier: number | undefined): number;
 export function resolvePixelRatio(pixelRatio: number | undefined): number;
 export function resolveFps(fps: number | undefined): number;
+export function resolveOpacity(opacity: number | undefined): number;
 export function skipUndefinedParams(params: FallParams): FallParams;
 export function resolveCount(count: number | undefined, width: number, height: number, density: FallDensity): number;
 export function resolveColorPalette(color: string | string[] | undefined, defaultColor: string | string[]): string[];
@@ -111,6 +112,13 @@ export type FallParams = {
      * По умолчанию зависит от вида.
      */
     color?: string | string[] | undefined;
+    /**
+     * Прозрачность падающих частиц: 1 — непрозрачны, 0.5 — вполовину прозрачны. Это множитель
+     * прозрачности каждой частицы, поэтому игра «мелкая частица дальше — прозрачнее» сохраняется: слой лишь бледнеет целиком.
+     * На покров при оседании (settle) не влияет — у покрова своя прозрачность в его настройках. Конечные значения обрезаются
+     * до 0…1, всё остальное — как 1. По умолчанию 1. Меняется на лету.
+     */
+    opacity?: number | undefined;
     /**
      * z-index слоя осадков. По умолчанию 1000: выше контента, ниже модальных окон.
      */

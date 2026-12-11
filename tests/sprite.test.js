@@ -245,8 +245,16 @@ describe('renderSprites', () => {
 		expect(factory).toHaveBeenCalledWith('#ffffff', 11, 1);
 	});
 
-	test('Skips a particle that has no picture to draw', () => {
+	test('Fades every sprite by the layer opacity', () => {
 		const context = createContext();
+		const atlas   = createSpriteAtlas(() => IMAGES);
+
+		renderSprites(context, [{x: 10, y: 20, radius: 4, rotation: 0, opacity: 0.7, colorIndex: 0, spritePick: 0}], ['#ffffff'], atlas, 1, 0.5);
+
+		expect(context.globalAlpha).toBeCloseTo(0.35, 10);
+	});
+
+	test('Skips a particle that has no picture to draw', () => {		const context = createContext();
 		const atlas   = createSpriteAtlas((color) => ('#ffffff' === color ? [] : IMAGES));
 
 		renderSprites(context, [
@@ -443,6 +451,17 @@ describe('createSpriteFallKind', () => {
 
 				expect(surface.isEmpty()).toBe(true);
 				expect(context.drawImage).not.toHaveBeenCalled();
+			});
+
+			test('The carpet fades the lying particles by its style opacity', () => {
+				const surface = kind.createSurface(100, {meltRate: 0, opacity: 0.5});
+				const context = createRecordingContext();
+
+				surface.deposit(50, PARTICLE);
+				surface.render(context, 100, 720, ['#abcdef']);
+
+				// Прозрачность легшей частицы 0.8, ковра — 0.5
+				expect(context.alphas[0]).toBeCloseTo(0.4, 5);
 			});
 
 			test('Melts faster once the fall is finishing, meltRate or not: the whole carpet in half a minute', () => {
