@@ -1,7 +1,6 @@
 import {afterEach, beforeEach, describe, expect, test, vi} from 'vitest';
 import {createLeavesFall, LEAF_COLORS as exportedLeafColors, leavesFallKind} from '../src/leavesFall.js';
 import {createLeaf, LEAF_COLORS, LEAF_DEFAULTS, moveLeaf} from '../src/leaf.js';
-import {createLeafCarpet} from '../src/leafCarpet.js';
 import {resolveCount} from '../src/particle.js';
 import {createContext, getCanvas, getLastContext, installBrowserMocks, isLoopRunning, runFrame, runFrames} from './helpers.js';
 
@@ -52,13 +51,31 @@ const getLastFrameY = (context) => {
 };
 
 describe('leavesFallKind', () => {
-	test('Is the leaves kind built from the leaf and the leaf carpet', () => {
+	test('Is the leaves kind built on the shape kind with the leaf silhouettes and the leaf carpet', () => {
 		expect(leavesFallKind.id).toBe('leaves');
 		expect(leavesFallKind.defaults).toBe(LEAF_DEFAULTS);
-		expect(leavesFallKind.createParticle).toBe(createLeaf);
 		expect(leavesFallKind.moveParticle).toBe(moveLeaf);
-		expect(leavesFallKind.createSurface).toBe(createLeafCarpet);
+		expect(typeof leavesFallKind.createParticle).toBe('function');
 		expect(typeof leavesFallKind.renderParticles).toBe('function');
+		// Оседает ковром из листьев — не снежными «барханами»
+		expect(typeof leavesFallKind.createSurface).toBe('function');
+
+		// Фабрика возвращает новую функцию — сравнение по ссылке теряет смысл, проверяем поведение
+		vi.spyOn(Math, 'random').mockReturnValue(0.5);
+
+		expect(leavesFallKind.createParticle(1920, 1080, {}, false)).toEqual(createLeaf(1920, 1080, {}, false));
+
+		// Ковёр сажает лист и рисует его своим контуром: клён — 8 кривых на сторону, а не округлый лист
+		const context = createContext();
+		const carpet  = leavesFallKind.createSurface(1000, {});
+
+		carpet.deposit(500, {...createLeaf(1000, 720, {}, false), x: 500, shape: 'maple'});
+		carpet.render(context, 1000, 720, LEAF_COLORS);
+
+		expect(context.translate).toHaveBeenCalledTimes(1);
+		expect(context.bezierCurveTo).toHaveBeenCalledTimes(16);
+
+		vi.restoreAllMocks();
 	});
 
 	test('Exports the autumn palette for the user', () => {

@@ -3,7 +3,7 @@
 <head>
 	<meta charset="utf-8">
 	<meta name="viewport" content="width=device-width, initial-scale=1">
-	<title>seasons-fall — снег, листья и пух без фреймворка</title>
+	<title>seasons-fall — снег, листья, пух и сакура без фреймворка</title>
 	<style>
 		html {
 			background: linear-gradient(180deg, #0b3d91 0%, #1d6fd1 100%);
@@ -148,7 +148,7 @@
 <body>
 	<main>
 		<section>
-			<h1>Снег, листья и пух без фреймворка</h1>
+			<h1>Снег, листья, пух и сакура без фреймворка</h1>
 			<p>Глобальная сборка <code>dist/seasons-fall.global.js</code>: один тег <code>&lt;script&gt;</code>, глобал <code>SeasonsFall</code>, никаких зависимостей. Виды независимы — могут идти одновременно.</p>
 		</section>
 
@@ -222,8 +222,41 @@
 		</section>
 
 		<section>
+			<h2>Сакура</h2>
+			<div class="controls">
+				<button id="sakura-toggle" type="button">Лепестки сакуры</button>
+				<button id="sakura-timed" type="button">Сакура на 10 секунд</button>
+				<label><input id="sakura-settle" type="checkbox"> Оседают ковром</label>
+				<label>Силуэты
+					<select id="sakura-shapes">
+						<option value="">Все восемь</option>
+						<option value="petal-1">Лепесток-1</option>
+						<option value="petal-2">Лепесток-2</option>
+						<option value="petal-3">Лепесток-3</option>
+						<option value="petal-4">Лепесток-4</option>
+						<option value="petal-5">Лепесток-5</option>
+						<option value="petal-6">Лепесток-6</option>
+						<option value="petal-7">Лепесток-7</option>
+						<option value="petal-8">Лепесток-8</option>
+					</select>
+				</label>
+			</div>
+			<div class="controls">
+				<label>Скорость
+					<input id="sakura-speed" type="range" min="0.25" max="3" step="0.25" value="1">
+					<span id="sakura-speed-value">1</span>&times;
+				</label>
+				<label>Ветер
+					<input id="sakura-wind" type="range" min="-80" max="80" step="5" value="30">
+					<span id="sakura-wind-value" class="wind-value">30</span> px/с
+				</label>
+				<label><input id="sakura-wind-random" type="checkbox"> Случайный ветер</label>
+			</div>
+		</section>
+
+		<section>
 			<h2>Производительность</h2>
-			<p>Общая для всех трёх слоёв: применяется на лету через <code>update()</code>. Плотность пикселей 2 даёт Retina-чёткость за квадратичный рост памяти под canvas; 120 кадров в секунду заметны только на экранах 120 Гц, а меньший предел экономит процессор. Движение от предела кадров не меняется.</p>
+			<p>Общая для всех четырёх слоёв: применяется на лету через <code>update()</code>. Плотность пикселей 2 даёт Retina-чёткость за квадратичный рост памяти под canvas; 120 кадров в секунду заметны только на экранах 120 Гц, а меньший предел экономит процессор. Движение от предела кадров не меняется.</p>
 			<div class="controls">
 				<label>Плотность пикселей
 					<select id="pixel-ratio">
@@ -295,7 +328,7 @@
 			 * Связать контроллер осадков с его кнопками: постоянный режим, режим «на время», оседание, скорость и ветер.
 			 * Правила те же: режимы взаимоисключающие, любое выключение мягкое — хвост долетает.
 			 *
-			 * @param {object} fall Контроллер из createSnowFall(), createLeavesFall() или createFluffFall().
+			 * @param {object} fall Контроллер из createSnowFall(), createLeavesFall(), createFluffFall() или createSakuraFall().
 			 * @param {object} elements Кнопки и поля вида.
 			 */
 			var wireControls = function (fall, elements) {
@@ -422,8 +455,29 @@
 				windRandom: document.getElementById('fluff-wind-random'),
 			});
 
-			// Общие настройки производительности: один переключатель — все три слоя
-			var falls      = [snow, leaves, fluff];
+			// 4. Слой сакуры: лепестки сакуры — восемь силуэтов розовой палитры. Ложатся ковром, как листья
+			var sakura = SeasonsFall.createSakuraFall();
+
+			wireControls(sakura, {
+				toggle:     document.getElementById('sakura-toggle'),
+				timed:      document.getElementById('sakura-timed'),
+				settle:     document.getElementById('sakura-settle'),
+				speed:      document.getElementById('sakura-speed'),
+				speedValue: document.getElementById('sakura-speed-value'),
+				wind:       document.getElementById('sakura-wind'),
+				windValue:  document.getElementById('sakura-wind-value'),
+				windRandom: document.getElementById('sakura-wind-random'),
+			});
+
+			var sakuraShapes = document.getElementById('sakura-shapes');
+
+			sakuraShapes.addEventListener('change', function () {
+				// Пустой список — все восемь силуэтов, иначе только выбранный
+				sakura.update({shapes: (sakuraShapes.value ? [sakuraShapes.value] : [])});
+			});
+
+			// Общие настройки производительности: один переключатель — все четыре слоя
+			var falls      = [snow, leaves, fluff, sakura];
 			var pixelRatio = document.getElementById('pixel-ratio');
 			var fps        = document.getElementById('fps');
 

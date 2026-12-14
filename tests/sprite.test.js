@@ -431,20 +431,22 @@ describe('createSpriteFallKind', () => {
 				expect(context.drawImage).toHaveBeenCalledWith(IMAGES[2], -2, -2, 4, 4);
 			});
 
-			test('The lying particle fades out as the carpet melts under it and is gone with the carpet', () => {
+			test('The lying particle sinks with the melting carpet, fades over the last pixels above the ground and is gone with it', () => {
 				const surface = kind.createSurface(100, {meltRate: 1});
 				const context = createRecordingContext();
 
 				surface.deposit(50, PARTICLE);
 
-				// Ковёр осел на 1 px из ~2 — частица наполовину растаяла
+				// Ковёр осел на 1 px из ~2 - частица утонула на столько же: до земли 1.1 px, тает в последних 2 px
 				surface.melt(1, false);
 				surface.render(context, 100, 720, ['#abcdef']);
 
 				expect(context.drawImage).toHaveBeenCalledTimes(1);
-				expect(context.alphas[0]).toBeCloseTo((0.8 * 0.5), 5);
+				expect(context.alphas[0]).toBeCloseTo((0.8 * 0.55), 5);
+				// Картинка 4 px утоплена в ковёр на четверть - 1 px
+				expect(context.translate.mock.calls[0][1]).toBeCloseTo((720 - 1.1 - 1), 5);
 
-				// Ковёр растаял полностью — вместе с ним исчезла и частица
+				// Ковёр растаял полностью - вместе с ним исчезла и частица
 				surface.melt(2, false);
 				context.drawImage.mockClear();
 				surface.render(context, 100, 720, ['#abcdef']);
@@ -475,17 +477,34 @@ describe('createSpriteFallKind', () => {
 				expect(surface.isEmpty()).toBe(true);
 			});
 
-			test('Remembers a limited number of lying particles: the deepest ones are not visible anyway', () => {
-				const surface = kind.createSurface(100, {meltRate: 0});
+			test('A full column compacts: a new particle pushes the lowest ones into the ground instead of piling up higher', () => {
+				const surface = kind.createSurface(100, {meltRate: 0, maxHeight: 5});
 				const context = createContext();
 
-				for (let i = 0; i < 650; i++) {
-					surface.deposit((i % 100), PARTICLE);
+				for (let i = 0; i < 20; i++) {
+					surface.deposit(50, PARTICLE);
 				}
 
 				surface.render(context, 100, 720, ['#abcdef']);
 
-				expect(context.translate).toHaveBeenCalledTimes(600);
+				// От земли до верхушки помещается слой от 0.8 до 5 px - четыре частицы через 1.4 px, старшие ушли в землю;
+				// картинка 4 px утоплена в ковёр на четверть - 1 px
+				const ys = context.translate.mock.calls.map(([, y]) => y).sort((a, b) => (b - a));
+
+				expect(ys).toEqual([0.8, 2.2, 3.6, 5].map((top) => expect.closeTo((720 - top - 1), 5)));
+			});
+
+			test('Keeps up to a thousand lying particles: the limit is a safety net, not a routine', () => {
+				const surface = kind.createSurface(2000, {meltRate: 0});
+				const context = createContext();
+
+				for (let i = 0; i < 1001; i++) {
+					surface.deposit(i, PARTICLE);
+				}
+
+				surface.render(context, 2000, 720, ['#abcdef']);
+
+				expect(context.translate).toHaveBeenCalledTimes(1000);
 			});
 
 			test('update() changes the carpet height limit on the fly; resize() forgets the particles beyond the new width', () => {

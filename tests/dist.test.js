@@ -42,18 +42,24 @@ describe('dist/seasons-fall.global.js (script tag build)', () => {
 		expect(typeof globalBuild.createSnowFall).toBe('function');
 		expect(typeof globalBuild.createLeavesFall).toBe('function');
 		expect(typeof globalBuild.createFluffFall).toBe('function');
+		expect(typeof globalBuild.createSakuraFall).toBe('function');
 		expect(typeof globalBuild.createSpriteFallKind).toBe('function');
 		expect(typeof globalBuild.createTimedFall).toBe('function');
 		expect(typeof globalBuild.createSnowSurface).toBe('function');
 		expect(typeof globalBuild.createLeafCarpet).toBe('function');
+		expect(typeof globalBuild.createShapeFallKind).toBe('function');
 		expect(globalBuild.snowFallKind.id).toBe('snow');
 		expect(globalBuild.leavesFallKind.id).toBe('leaves');
 		expect(globalBuild.fluffFallKind.id).toBe('fluff');
+		expect(globalBuild.sakuraFallKind.id).toBe('sakura');
 		expect(globalBuild.LEAF_SHAPES).toEqual(['oval', 'maple', 'oak', 'birch']);
 		expect(globalBuild.LEAF_COLORS).toHaveLength(6);
 		expect(globalBuild.getLeafShapePath('maple')).toMatch(/^M0 -0\.5 C.+ Z$/);
 		expect(globalBuild.FLUFF_SHAPES).toEqual(['tuft', 'curl']);
 		expect(globalBuild.getFluffShape('curl').path).toMatch(/^M[-\d. QMZ]+$/);
+		expect(globalBuild.SAKURA_SHAPES).toHaveLength(8);
+		expect(globalBuild.SAKURA_COLORS).toHaveLength(4);
+		expect(globalBuild.getSakuraShapePath('petal-1')).toMatch(/^M0 [-\d.]+ (?:C(?:[-\d.]+ ){6}){6}Z$/);
 	});
 
 	test('Runs the snowfall on the page', () => {
@@ -111,6 +117,25 @@ describe('dist/seasons-fall.global.js (script tag build)', () => {
 		expect(getCanvas()).toBe(null);
 	});
 
+	test('Runs the sakura on the page: petals are drawn as filled outlines, not circles or pictures', () => {
+		installBrowserMocks();
+
+		const {createSakuraFall} = loadGlobalBuild();
+		const sakura              = createSakuraFall({count: 3, settle: true});
+
+		sakura.start();
+		runFrame(16);
+
+		expect(sakura.isActive()).toBe(true);
+		expect(getLastContext().translate).toHaveBeenCalledTimes(3);
+		expect(getLastContext().fill).toHaveBeenCalledTimes(3);
+		expect(getLastContext().drawImage).not.toHaveBeenCalled();
+
+		sakura.stop();
+
+		expect(getCanvas()).toBe(null);
+	});
+
 	test('Finishes the snowfall by the timer', () => {
 		vi.useFakeTimers();
 		installBrowserMocks();
@@ -162,13 +187,16 @@ describe('dist/seasons-fall.cjs (CommonJS build for require())', () => {
 		expect(typeof cjs.createSnowFall).toBe('function');
 		expect(typeof cjs.createLeavesFall).toBe('function');
 		expect(typeof cjs.createFluffFall).toBe('function');
+		expect(typeof cjs.createSakuraFall).toBe('function');
 		expect(typeof cjs.createSpriteFallKind).toBe('function');
 		expect(typeof cjs.createTimedFall).toBe('function');
 		expect(typeof cjs.createRandomWind).toBe('function');
 		expect(typeof cjs.skipUndefinedParams).toBe('function');
 		expect(cjs.snowFallKind.id).toBe('snow');
+		expect(cjs.sakuraFallKind.id).toBe('sakura');
 		expect(cjs.LEAF_SHAPES).toEqual(['oval', 'maple', 'oak', 'birch']);
 		expect(cjs.FLUFF_SHAPES).toEqual(['tuft', 'curl']);
+		expect(cjs.SAKURA_SHAPES).toHaveLength(8);
 	});
 
 	test('Runs the snowfall on the page', () => {

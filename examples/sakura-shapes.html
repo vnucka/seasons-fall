@@ -1,0 +1,221 @@
+<!doctype html>
+<html lang="ru">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<title>seasons-fall - силуэты лепестков сакуры</title>
+	<style>
+		body {
+			margin: 0;
+			background: #0f172a;
+			font: 14px/1.4 system-ui, sans-serif;
+		}
+
+		canvas {
+			display: block;
+			width: 1440px;
+			max-width: 100%;
+			height: auto;
+			margin: 0 auto;
+		}
+	</style>
+</head>
+<body>
+<!-- Картина силуэтов: колонка на лепесток - крупно, средне, в размерах по умолчанию, в поворотах; внизу - в полёте, как в сакуре. -->
+<!-- Рисует тем же кодом, что слой осадков: глобальная сборка dist/seasons-fall.global.js (npm run build). -->
+<canvas id="canvas"></canvas>
+<script src="../dist/seasons-fall.global.js"></script>
+<script>
+	(function () {
+		'use strict';
+
+		var kind    = SeasonsFall.sakuraFallKind;
+		var palette = SeasonsFall.SAKURA_COLORS;
+		var shapes  = SeasonsFall.SAKURA_SHAPES;
+		var names   = {
+			'petal-1': 'широкий, лопасти -0.51',
+			'petal-2': 'уже первого',
+			'petal-3': 'самый широкий и притуплённый',
+			'petal-4': 'средний',
+			'petal-5': 'почти правильный',
+			'petal-6': 'пологий левый край',
+			'petal-7': 'узкое основание',
+			'petal-8': 'плоский кончик',
+		};
+		var sizes   = [10, 14, 18, 24];
+		var poses   = [
+			{rotation: 0, flip: 1},
+			{rotation: 0.8, flip: 1},
+			{rotation: 1.57, flip: -1},
+			{rotation: 2.4, flip: 0.5},
+			{rotation: 5.2, flip: -0.7},
+		];
+
+		var canvas  = document.getElementById('canvas');
+		var context = canvas.getContext('2d');
+		var dpr     = (window.devicePixelRatio || 1);
+		var width   = 1440;
+		var height  = 1080;
+
+		// Полоса «в полёте» внизу - на фоне страницы-примера; над ней - тёмный лист с силуэтами
+		var bandTop = 760;
+
+		var bandHeight = (height - bandTop);
+		var column     = (width / shapes.length);
+		var wind       = kind.defaults.wind;
+
+		// Плотность пикселей - как у слоя с pixelRatio: 2: картина чёткая на Retina
+		canvas.width  = Math.round(width * dpr);
+		canvas.height = Math.round(height * dpr);
+		context.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+		/** Лепесток статичной картины: рисуется тем же кодом, что падающий. */
+		var petal = function (x, y, size, shape, colorIndex, rotation, flip) {
+			return {x: x, y: y, radius: (size / 2), size: size, rotation: (rotation || 0), flip: (undefined === flip ? 1 : flip), opacity: 1, colorIndex: colorIndex, shape: shape};
+		};
+
+		/** Нарисовать лепестки - как их рисует слой. */
+		var render = function (petals) {
+			kind.renderParticles(context, petals, palette, dpr);
+			context.globalAlpha = 1;
+		};
+
+		/** Подпись под рядом. */
+		var caption = function (x, y, text) {
+			context.fillStyle = '#94a3b8';
+			context.font      = '12px system-ui, sans-serif';
+			context.fillText(text, x, y);
+		};
+
+		// Тёмный фон: розовые лепестки на белом потерялись бы
+		context.fillStyle = '#1e293b';
+		context.fillRect(0, 0, width, bandTop);
+
+		// Заголовок
+		context.textAlign = 'left';
+		context.fillStyle = '#ffffff';
+		context.font      = 'bold 20px system-ui, sans-serif';
+		context.fillText('Силуэты лепестков сакуры', 24, 36);
+		context.fillStyle = '#94a3b8';
+		context.font      = '13px system-ui, sans-serif';
+		context.fillText('Крупно, в среднем размере, в размерах по умолчанию и в поворотах; внизу - в полёте, как в сакуре', 24, 58);
+
+		context.textAlign = 'center';
+
+		shapes.forEach(function (shape, index) {
+			var centerX = (column / 2) + (index * column);
+
+			// Заголовок колонки: идентификатор силуэта и его описание
+			context.fillStyle = '#ffffff';
+			context.font      = 'bold 15px system-ui, sans-serif';
+			context.fillText(shape, centerX, 104);
+			context.fillStyle = '#94a3b8';
+			context.font      = '11px system-ui, sans-serif';
+			context.fillText(names[shape], centerX, 124);
+
+			// Крупно - 150 px
+			render([petal(centerX, 240, 150, shape, index % palette.length)]);
+			caption(centerX, 350, '150 px');
+
+			// Средний - 64 px
+			render([petal(centerX, 420, 64, shape, (index + 2) % palette.length)]);
+			caption(centerX, 476, '64 px');
+
+			// Размеры по умолчанию: 10, 14, 18, 24 px; у 24 - рамка size × size, чтобы видеть габарит относительно длины
+			sizes.forEach(function (size, sizeIndex) {
+				var x = (centerX - 66) + (sizeIndex * 44);
+
+				if (24 === size) {
+					context.strokeStyle = 'rgba(148, 163, 184, 0.4)';
+					context.lineWidth   = 1;
+					context.strokeRect((x - 12.5), (540 - 12.5), 25, 25);
+				}
+
+				render([petal(x, 540, size, shape, (index + sizeIndex) % palette.length)]);
+				caption(x, 582, String(size));
+			});
+
+			// Повороты и перевороты при 24 px
+			render(poses.map(function (pose, poseIndex) {
+				return petal((centerX - 68) + (poseIndex * 34), 646, 24, shape, (index + poseIndex + 1) % palette.length, pose.rotation, pose.flip);
+			}));
+			caption(centerX, 688, 'повороты и перевороты при 24 px');
+		});
+
+		/**
+		 * Полоса «в полёте»: в каждой колонке летят лепестки её силуэта - тем же движением, что в слое осадков:
+		 * размеры, скорости и раскачивание по умолчанию, ветер по умолчанию; за края колонки лепестки заворачиваются.
+		 */
+		var flights = shapes.map(function (shape, index) {
+			// Плотность слоя: сколько лепестков приходится на площадь колонки - тот же расчёт, что делает слой;
+			// здесь вдвое плотнее, чтобы в короткой полосе было на что смотреть
+			var density = kind.density;
+			var count   = (2 * Math.round(Math.min(density.maxCount, Math.max(density.minCount, ((column * bandHeight) / density.particleArea)))));
+
+			// Лепестки распределены по всей полосе сразу - как статичный узор слоя без анимации
+			var particles = Array.from({length: count}, function () {
+				return kind.createParticle(column, bandHeight, {shapes: [shape]}, true);
+			});
+
+			return {left: (index * column), particles: particles};
+		});
+
+		/** Нарисовать полосу «в полёте»: фон страницы-примера, заголовок и лепестки. */
+		var drawBand = function () {
+			context.globalAlpha = 1;
+			context.fillStyle   = '#7c3f58';
+			context.fillRect(0, bandTop, width, bandHeight);
+			context.fillStyle   = '#ffffff';
+			context.font        = 'bold 15px system-ui, sans-serif';
+			context.fillText('В полёте - как в сакуре: размеры ' + kind.defaults.minSize + '–' + kind.defaults.maxSize + ' px, скорости и ветер ' + wind + ' px/с по умолчанию', (width / 2), (bandTop + 28));
+
+			// Полоса обрезана по своим краям: лепесток, заходящий сверху, появляется из-за края полосы, а не из-за края листа
+			context.save();
+			context.beginPath();
+			context.rect(0, bandTop, width, bandHeight);
+			context.clip();
+
+			flights.forEach(function (flight) {
+				context.save();
+				context.translate(flight.left, bandTop);
+				render(flight.particles);
+				context.restore();
+			});
+
+			context.restore();
+		};
+
+		if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+			// Как и слой: без анимации показываем статичный узор
+			drawBand();
+
+			return;
+		}
+
+		var lastTime = null;
+
+		/**
+		 * Кадр анимации: сместить лепестки на прошедшее время и перерисовать полосу.
+		 *
+		 * @param {number} now
+		 */
+		var frame = function (now) {
+			var deltaSeconds = (null === lastTime ? 0 : Math.min((now - lastTime) / 1000, 0.05));
+
+			lastTime = now;
+
+			flights.forEach(function (flight) {
+				flight.particles.forEach(function (particle) {
+					kind.moveParticle(particle, deltaSeconds, wind, column, bandHeight, true, null);
+				});
+			});
+
+			drawBand();
+			requestAnimationFrame(frame);
+		};
+
+		requestAnimationFrame(frame);
+	})();
+</script>
+</body>
+</html>

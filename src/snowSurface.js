@@ -36,7 +36,8 @@ const DEPOSIT_SPREAD = Math.ceil(DEPOSIT_SIGMA * 2.5);
  * @typedef {Object} SettleParams
  * @property {number} [maxHeight] Максимальная толщина покрова, px: выше снег не растёт, чтобы не закрывать контент. По умолчанию 48.
  * @property {number} [meltRate] Скорость таяния покрова, px/с. По умолчанию подбирается сама — пропорционально интенсивности
- * снегопада, поэтому на любой плотности снега остаются отдельные барханы, а не сплошная полоса.
+ * снегопада, поэтому на любой плотности снега остаются отдельные барханы, а не сплошная полоса. У ковра из осевших частиц
+ * (листья, пух, лепестки) - так же, по интенсивности осадков, но не медленнее 0.04 px/с: без осадков ковёр тоже уходит.
  * @property {string} [color] Цвет покрова (любой CSS-цвет): покров может отличаться от падающих частиц.
  * По умолчанию — цвет осадков (первый цвет палитры). У ковра из картинок цвет задать нельзя — он рисуется спрайтами частиц.
  * @property {number} [opacity] Прозрачность покрова: 1 — непрозрачен, 0.5 — вполовину прозрачен. Конечные значения обрезаются
@@ -50,7 +51,10 @@ const DEPOSIT_SPREAD = Math.ceil(DEPOSIT_SIGMA * 2.5);
  * @property {(x: number) => number} getHeight Толщина покрова в колонке x, px.
  * @property {(x: number, size: number) => void} deposit Снежинка радиусом size осела в колонке x: оставить на покрове бугорок.
  * @property {(params: SettleParams) => void} update Заменить настройки оседания (не заданные — по умолчанию).
- * @property {(deltaSeconds: number, isFinishing: boolean) => void} melt Растаять за deltaSeconds; когда снег закончился (isFinishing), покров тает быстрее.
+ * @property {(deltaSeconds: number, isFinishing: boolean, balance?: number) => number} melt Растаять за deltaSeconds; когда снег закончился (isFinishing), покров тает быстрее.
+ * Возвращает, на сколько пикселей похудел покров, - ковры из частиц опускают осевшие на ту же величину. balance - во сколько раз
+ * автоматическое таяние сильнее прихода; по умолчанию - как у снега, ковры передают свой, поменьше.
+ * @property {(amount: number) => void} sink Похудеть на amount пикселей во всех колонках; таяние сводится к этому.
  * @property {(context: CanvasRenderingContext2D, width: number, height: number, defaultColor: string) => void} render Нарисовать покров вдоль нижнего края слоя; defaultColor — цвет осадков, если у покрова свой не задан.
  * @property {() => boolean} isEmpty Есть ли на покрове снег.
  * @property {(width: number) => void} resize Подогнать покров под новую ширину экрана, сохранив осевший снег.
@@ -167,14 +171,31 @@ export const createSnowSurface = (width, params = {}) => {
 	};
 
 	/**
+	 * Похудеть на amount пикселей во всех колонках, не ниже нуля.
+	 *
+	 * @param {number} amount
+	 */
+	const sink = (amount) => {
+		for (const column of heights.keys()) {
+			if (0 < heights[column]) {
+				heights[column] = Math.max(0, (heights[column] - amount));
+			}
+		}
+	};
+
+	/**
 	 * Растаять за прошедшее время; после остановки снега — так, чтобы самый высокий бархан исчез за FINISH_MELT_SECONDS.
 	 *
 	 * @param {number} deltaSeconds
 	 * @param {boolean} isFinishing
+	 * @param {number} [balance] Во сколько раз автоматическое таяние сильнее прихода снега; по умолчанию — как у снега
+	 * (MELT_BALANCE). Ковры из частиц тают мягче: их видимый покров — сами частицы, им нужно жить дольше, чтобы «горки» успели вырасти.
+	 *
+	 * @returns {number} На сколько пикселей похудел покров.
 	 */
-	const melt = (deltaSeconds, isFinishing) => {
+	const melt = (deltaSeconds, isFinishing, balance = MELT_BALANCE) => {
 		if (0 >= deltaSeconds) {
-			return;
+			return 0;
 		}
 
 		// Приводим накопленную площадь к толщине в секунду и сглаживаем, чтобы таяние не дёргалось от каждой посадки
@@ -184,14 +205,12 @@ export const createSnowSurface = (width, params = {}) => {
 		pendingArea = 0;
 		inflow += ((inflowNow - inflow) * smoothing);
 
-		const baseRate = (null === meltRate ? (MELT_BALANCE * inflow) : meltRate);
+		const baseRate = (null === meltRate ? (balance * inflow) : meltRate);
 		const amount   = ((isFinishing ? Math.max(baseRate, (maxHeight / FINISH_MELT_SECONDS)) : baseRate) * deltaSeconds);
 
-		for (const column of heights.keys()) {
-			if (0 < heights[column]) {
-				heights[column] = Math.max(0, (heights[column] - amount));
-			}
-		}
+		sink(amount);
+
+		return amount;
 	};
 
 	/**
@@ -285,6 +304,7 @@ export const createSnowSurface = (width, params = {}) => {
 		deposit,
 		update,
 		melt,
+		sink,
 		render,
 		isEmpty,
 		resize,

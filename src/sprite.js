@@ -1,4 +1,5 @@
-import {getRandom, moveFallingParticle, pickColorIndex, resolveColorPalette, resolveOpacity, resolveRange} from './particle.js';
+import {getRandom, moveFallingParticle, pickColorIndex, resolveColorPalette, resolveRange} from './particle.js';
+import {createCarpet} from './carpet.js';
 import {createSnowSurface} from './snowSurface.js';
 
 /** @typedef {import('./particle.js').KindDefaults} KindDefaults */
@@ -308,31 +309,13 @@ const createSpriteSurface = (width, settleParams) => {
 };
 
 /**
- * Осевшая частица-картинка: лежит в ковре и тает вместе с ним.
+ * Осевшая частица-картинка: лежит в ковре, тонет вместе с ним и исчезает под землёй.
  *
- * @typedef {Object} SettledSprite
- * @property {number} x Позиция по горизонтали, px.
- * @property {number} y Позиция по вертикали, px: пересчитывается при отрисовке под текущую высоту слоя.
- * @property {number} top Толщина ковра в колонке частицы в момент, когда она легла: на этой высоте частица и лежит.
- * @property {number} size Размер картинки (сторона квадрата), px.
- * @property {number} rotation Угол поворота картинки, rad: частица лежит, повернувшись набок.
- * @property {number} colorIndex Индекс цвета частицы в палитре — под этот цвет создан набор картинок.
- * @property {number} spritePick Доля [0, 1), по которой выбирается картинка из набора.
- * @property {number} baseOpacity Прозрачность частицы, с которой она легла.
- * @property {number} opacity Текущая прозрачность: baseOpacity, умноженная на таяние ковра.
+ * @typedef {import('./carpet.js').CarpetRecord<{spritePick: number}>} SettledSprite
  */
-
-/** Максимальная толщина ковра из картинок по умолчанию, px — как у ковра из листьев. */
-const DEFAULT_CARPET_MAX_HEIGHT = 24;
-
-/** Скорость таяния ковра по умолчанию, px/с — как у ковра из листьев: ковёр медленно оседает, пока частицы падают, и не копится бесконечно. */
-const DEFAULT_CARPET_MELT_RATE = 0.04;
 
 /** Какой «радиус» покрова оставляет частица: наращивает ковёр в своей колонке примерно на 2 px. */
 const CARPET_DEPOSIT_SIZE = 1.4;
-
-/** На сколько пикселей должен опуститься ковёр под частицей, чтобы она полностью исчезла. */
-const CARPET_FADE_HEIGHT = 2;
 
 /** Насколько частица утоплена в ковёр, в долях размера картинки: лежит на поверхности, чуть в неё уходя. */
 const CARPET_GROUND_SINK = 0.25;
@@ -340,26 +323,11 @@ const CARPET_GROUND_SINK = 0.25;
 /** Разброс угла лежащей частицы вокруг горизонтали, rad. */
 const CARPET_MAX_TILT = 0.5;
 
-/** Сколько осевших частиц помним: лишние уходят первыми — они в самом низу ковра и не видны. */
-const MAX_SETTLED_SPRITES = 600;
-
-/** Дополнить настройки оседания настройками ковра по умолчанию.
- *
- * @param {import('./snowSurface.js').SettleParams} params
- *
- * @returns {import('./snowSurface.js').SettleParams}
- */
-const resolveCarpetParams = (params) => {
-	return {
-		maxHeight: (params.maxHeight ?? DEFAULT_CARPET_MAX_HEIGHT),
-		meltRate:  (params.meltRate ?? DEFAULT_CARPET_MELT_RATE),
-	};
-};
-
 /**
- * Создать ковёр из частиц-картинок вдоль нижнего края экрана — как ковёр из листьев: долетевшие частицы ложатся на него
- * своими картинками, повернувшись набок, и копятся, а ковёр медленно тает, поэтому не закрывает контент.
- * Толщину ковра считает тот же рельеф, что и у снежного покрова, — частицы скапливаются «кучками».
+ * Создать ковёр из частиц-картинок вдоль нижнего края экрана - как ковёр из листьев: долетевшие частицы ложатся на него
+ * своими картинками, повернувшись набок, и копятся, а ковёр тает, поэтому не закрывает контент. Рельеф - как у снежного
+ * покрова: где частицы падают чаще, вырастают «горки»; осевшие тонут вместе с ковром и уходят в землю, полная колонка
+ * уплотняется (см. createCarpet).
  *
  * @example
  * const carpet = createSpriteCarpet(window.innerWidth, {maxHeight: 20}, atlas);
@@ -373,136 +341,39 @@ const resolveCarpetParams = (params) => {
  * @returns {FallSurface<SpriteParticle>}
  */
 export const createSpriteCarpet = (width, params, atlas) => {
-	/** Рельеф ковра: толщина по колонкам, таяние, пересчёт при изменении ширины. */
-	const cover = createSnowSurface(width, resolveCarpetParams(params));
-
-	/** Прозрачность ковра; цвет ковра задать нельзя — частицы рисуются своими картинками, они не перекрашиваются. */
-	let opacity = resolveOpacity(params.opacity);
-
-	/**
-	 * Осевшие частицы.
-	 *
-	 * @type {SettledSprite[]}
-	 */
-	let settled = [];
-
-	/**
-	 * Частица осела в колонке x: нарастить ковёр и запомнить частицу лежащей на его поверхности.
-	 *
-	 * @param {number} x Колонка.
-	 * @param {SpriteParticle} particle Частица.
-	 */
-	const deposit = (x, particle) => {
-		cover.deposit(x, CARPET_DEPOSIT_SIZE);
-
-		settled.push({
-			x,
-			y:           0,
-			top:         cover.getHeight(x),
+	/** @type {import('./carpet.js').CarpetOptions<SpriteParticle, {spritePick: number}>} */
+	const options = {
+		depositSize: CARPET_DEPOSIT_SIZE,
+		// Лежит набок, ворсом в любую из сторон, с небольшим наклоном - как лежащий лист
+		settle: (particle) => ({
 			size:        (particle.radius * 2),
-			// Лежит набок, ворсом в любую из сторон, с небольшим наклоном — как лежащий лист
-			rotation:    ((0.5 > Math.random() ? 1 : -1) * ((Math.PI / 2) + getRandom(-CARPET_MAX_TILT, CARPET_MAX_TILT))),
 			colorIndex:  particle.colorIndex,
 			spritePick:  particle.spritePick,
 			baseOpacity: particle.opacity,
-			opacity:     particle.opacity,
-		});
-
-		if (MAX_SETTLED_SPRITES < settled.length) {
-			settled = settled.slice((settled.length - MAX_SETTLED_SPRITES));
-		}
-	};
-
-	/**
-	 * Заменить настройки оседания.
-	 *
-	 * @param {import('./snowSurface.js').SettleParams} newParams
-	 */
-	const update = (newParams) => {
-		cover.update(resolveCarpetParams(newParams));
-
-		opacity = resolveOpacity(newParams.opacity);
-	};
-
-	/**
-	 * Растаять за прошедшее время; частица исчезает, когда ковёр под ней опустился на CARPET_FADE_HEIGHT.
-	 *
-	 * @param {number} deltaSeconds
-	 * @param {boolean} isFinishing
-	 */
-	const melt = (deltaSeconds, isFinishing) => {
-		cover.melt(deltaSeconds, isFinishing);
-
-		if (cover.isEmpty()) {
-			settled = [];
-
-			return;
-		}
-
-		if (settled.some((sprite) => cover.getHeight(sprite.x) <= (sprite.top - CARPET_FADE_HEIGHT))) {
-			settled = settled.filter((sprite) => cover.getHeight(sprite.x) > (sprite.top - CARPET_FADE_HEIGHT));
-		}
-	};
-
-	/**
-	 * Нарисовать лежащие частицы их картинками: каждая тает, когда ковёр опускается под ней.
-	 * Частицы за правым краем слоя не видны — пропускаем.
-	 *
-	 * @param {CanvasRenderingContext2D} context Контекст отрисовки.
-	 * @param {number} layerWidth Ширина слоя, px.
-	 * @param {number} layerHeight Высота слоя, px.
-	 * @param {string[]} palette Палитра осадков.
-	 * @param {number} [pixelRatio] Плотность пикселей слоя; по умолчанию 1 — как у слоя по умолчанию.
-	 */
-	const render = (context, layerWidth, layerHeight, palette, pixelRatio = 1) => {
-		for (const sprite of settled) {
-			if (sprite.x >= layerWidth) {
-				continue;
-			}
-
-			const coverHeight = cover.getHeight(sprite.x);
-			const fade        = Math.min(1, Math.max(0, ((coverHeight - (sprite.top - CARPET_FADE_HEIGHT)) / CARPET_FADE_HEIGHT)));
-			const sprites     = atlas.resolve(palette[sprite.colorIndex % palette.length], (sprite.size * pixelRatio), pixelRatio);
+			groundSink:  CARPET_GROUND_SINK,
+			rotation:    ((0.5 > Math.random() ? 1 : -1) * ((Math.PI / 2) + getRandom(-CARPET_MAX_TILT, CARPET_MAX_TILT))),
+		}),
+		// Цвет ковра задать нельзя: частицы рисуются своими картинками, они не перекрашиваются
+		draw: (context, record, paint) => {
+			const sprites = atlas.resolve(paint.palette[record.colorIndex % paint.palette.length], (record.size * paint.pixelRatio), paint.pixelRatio);
 
 			if (0 === sprites.length) {
-				continue;
+				return;
 			}
 
-			const index = Math.max(0, Math.min((sprites.length - 1), Math.floor(sprite.spritePick * sprites.length)));
+			const index = Math.max(0, Math.min((sprites.length - 1), Math.floor(record.spritePick * sprites.length)));
 
-			sprite.y       = (layerHeight - sprite.top - (sprite.size * CARPET_GROUND_SINK));
-			sprite.opacity = (sprite.baseOpacity * fade);
-
-			context.globalAlpha = (sprite.opacity * opacity);
 			context.save();
-			context.translate(sprite.x, sprite.y);
-			context.rotate(sprite.rotation);
-			context.drawImage(sprites[index], (-sprite.size / 2), (-sprite.size / 2), sprite.size, sprite.size);
+			// Прозрачность частицы (с таянием у земли), умноженная на прозрачность ковра
+			context.globalAlpha = (record.opacity * paint.opacity);
+			context.translate(record.x, record.y);
+			context.rotate(record.rotation);
+			context.drawImage(sprites[index], (-record.size / 2), (-record.size / 2), record.size, record.size);
 			context.restore();
-		}
-
-		context.globalAlpha = 1;
+		},
 	};
 
-	/**
-	 * Подогнать ковёр под новую ширину: частицы за правым краем больше не видны — убираем.
-	 *
-	 * @param {number} newWidth
-	 */
-	const resize = (newWidth) => {
-		cover.resize(newWidth);
-		settled = settled.filter((sprite) => (sprite.x < newWidth));
-	};
-
-	return {
-		getHeight: cover.getHeight,
-		deposit,
-		update,
-		melt,
-		render,
-		isEmpty:   cover.isEmpty,
-		resize,
-	};
+	return createCarpet(width, params, options);
 };
 
 /**

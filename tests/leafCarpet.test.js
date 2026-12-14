@@ -1,12 +1,19 @@
 import {afterEach, beforeEach, describe, expect, test, vi} from 'vitest';
 import {createLeafCarpet} from '../src/leafCarpet.js';
-import {createContext} from './helpers.js';
+import {createSnowSurface} from '../src/snowSurface.js';
+import {createContext, trackAlpha} from './helpers.js';
 
 /** Осенняя палитра для проверок цвета. */
 const PALETTE = ['#f2c14e', '#e8a33d', '#d97b29', '#c9552b', '#b83b1e', '#8f3a1f'];
 
 /** Высота слоя в тестах, px. */
 const HEIGHT = 720;
+
+/** Насколько лежащий лист утоплен в ковёр, px: 15 % длины листа теста (16 px). */
+const LEAF_SINK = 2.4;
+
+/** Вертикальные позиции вызовов translate, снизу вверх. */
+const drawnYs = (context) => context.translate.mock.calls.map(([, y]) => y).sort((a, b) => (b - a));
 
 /**
  * Создать падающий лист для посадки на ковёр.
@@ -154,27 +161,81 @@ describe('leaf carpet', () => {
 		}
 	});
 
-	test('Leaves fade with the carpet and are gone once the cover under them has melted away', () => {
+	test('Leaves sink with the melting carpet: the lower ones go into the ground first, the last pixels above it fade', () => {
 		const carpet = createLeafCarpet(1000);
+		const alphas  = trackAlpha(context);
 
 		carpet.update({meltRate: 1});
 		carpet.deposit(500, createLeaf());
+		carpet.deposit(500, createLeaf());
 
-		// Ковёр растаял на 0.5 px: лист наполовину пути к исчезновению ещё вполне ярок
+		// Ковёр осел на 0.5 px - оба листа опустились вместе с ним: нижнему до земли 1.6 px, тает в последних 2 px, но пока вполне ярок
 		carpet.melt(0.5, false);
 		carpet.render(context, 1000, HEIGHT, PALETTE);
 
-		expect(context.translate).toHaveBeenCalledTimes(1);
-		expect(context.globalAlpha).toBeCloseTo(0.6, 5);
+		/** Позиция верхнего листа до следующего таяния. */
+		const [, upperY] = context.translate.mock.calls[1];
 
-		// Растаял целиком — лист ушёл вместе с ковром
+		expect(context.translate).toHaveBeenCalledTimes(2);
+		expect(context.translate).toHaveBeenCalledWith(500, expect.closeTo(716, 5));
+		expect(alphas).toEqual([expect.closeTo((0.8 * 0.8), 5), expect.closeTo(0.8, 5)]);
+
+		// Ещё 1.6 px - нижний лист ушёл под землю, верхний опустился на его место; ковёр ещё есть
 		context.translate.mockClear();
+		carpet.melt(1.6, false);
+		carpet.render(context, 1000, HEIGHT, PALETTE);
 
-		carpet.melt(2.5, false);
+		expect(context.translate).toHaveBeenCalledTimes(1);
+		expect(context.translate).toHaveBeenCalledWith(500, expect.closeTo((upperY + 1.6), 5));
+		expect(carpet.isEmpty()).toBe(false);
+
+		// Растаял целиком - последний лист ушёл вместе с ковром
+		context.translate.mockClear();
+		carpet.melt(3, false);
 		carpet.render(context, 1000, HEIGHT, PALETTE);
 
 		expect(context.translate).not.toHaveBeenCalled();
 		expect(carpet.isEmpty()).toBe(true);
+	});
+
+	test('Without an explicit meltRate the carpet melts by the inflow of leaves, gentler than snow: mounds have time to grow', () => {
+		const carpet = createLeafCarpet(1000);
+		// Тот же рельеф и те же настройки, но тает снежным коэффициентом
+		const snow = createSnowSurface(1000, {maxHeight: 24});
+
+		for (let i = 0; i < 30; i++) {
+			carpet.deposit((i * 31), createLeaf({x: (i * 31)}));
+			snow.deposit((i * 31), 1.4);
+		}
+
+		// Приход одинаковый, поэтому величина таяния за кадр отличается ровно во сколько раз ковёр тает мягче снега: 1.1 против 1.5
+		for (let frame = 0; frame < 120; frame++) {
+			expect(carpet.melt(1 / 60, false)).toBeCloseTo((snow.melt(1 / 60, false) * (1.1 / 1.5)), 10);
+		}
+
+		// За то же время ковёр выше снежного покрова: «горки» растут, а не съедаются таянием
+		expect(carpet.getHeight(31)).toBeGreaterThan(snow.getHeight(31));
+	});
+
+	test('Without an explicit meltRate the carpet never melts slower than 0.04 px/s: with no fresh leaves it still goes away', () => {
+		const carpet = createLeafCarpet(1000);
+
+		carpet.deposit(500, createLeaf());
+
+		const before = carpet.getHeight(500);
+
+		// Приход одного листа на 1000 колонок даёт таяние слабее минимума - ковёр тает минимумом: 0.04 px/с × 10 с
+		expect(carpet.melt(10, false)).toBeCloseTo(0.4, 5);
+		expect((before - carpet.getHeight(500))).toBeCloseTo(0.4, 5);
+	});
+
+	test('An explicit meltRate wins over the automatic one, zero included', () => {
+		const carpet = createLeafCarpet(1000, {meltRate: 0});
+
+		carpet.deposit(500, createLeaf());
+
+		expect(carpet.melt(10, false)).toBe(0);
+		expect(carpet.getHeight(500)).toBeCloseTo(2.1, 5);
 	});
 
 	test('The carpet melts faster once the leaf fall is finishing', () => {
@@ -182,23 +243,82 @@ describe('leaf carpet', () => {
 
 		carpet.deposit(500, createLeaf());
 
-		// За 3 секунды при обычном таянии (0.04 px/с) ковёр почти не потерял бы; завершающий тает так,
-		// чтобы весь ковёр исчез за 30 секунд
+		// За 3 секунды при обычном таянии (без новых листьев - не быстрее 0.04 px/с) ковёр почти не потерял бы;
+		// завершающее тает так, чтобы весь ковёр исчез за 30 секунд
 		carpet.melt(3, true);
 
 		expect(carpet.isEmpty()).toBe(true);
 	});
 
-	test('Remembers a limited number of settled leaves: the deepest ones are not visible anyway', () => {
-		const carpet = createLeafCarpet(1000);
+	test('Keeps every settled leaf up to a thousand: the limit is a safety net, not a routine', () => {
+		const carpet = createLeafCarpet(2000);
 
-		for (let i = 0; i < 650; i++) {
-			carpet.deposit((i % 1000), createLeaf({x: (i % 1000)}));
+		for (let i = 0; i < 1000; i++) {
+			carpet.deposit(i, createLeaf({x: i}));
+		}
+
+		carpet.render(context, 2000, HEIGHT, PALETTE);
+
+		expect(context.translate).toHaveBeenCalledTimes(1000);
+	});
+
+	test('Beyond the limit compacts the thickest column: its lowest leaf goes into the ground and is gone, the rest fall down - no hole', () => {
+		/** Шаг одиночных листьев: дальше дальности бугорка рельефа (20 колонок), чтобы каждый лёг в свою колонку. */
+		const STEP = 21;
+
+		const carpet = createLeafCarpet(21200);
+
+		// Колонка 10 - самая толстая: три листа друг на друге
+		carpet.deposit(10, createLeaf({x: 10}));
+		carpet.deposit(10, createLeaf({x: 10}));
+		carpet.deposit(10, createLeaf({x: 10}));
+
+		// Ещё 997 листьев по одному в колонку - ровно до предела
+		for (let i = 0; i < 997; i++) {
+			carpet.deposit((100 + (i * STEP)), createLeaf({x: (100 + (i * STEP))}));
+		}
+
+		carpet.render(context, 21200, HEIGHT, PALETTE);
+
+		/** Листы колонки 10 снизу вверх. */
+		const columnYs = () => context.translate.mock.calls.filter(([x]) => (10 === x)).map(([, y]) => y);
+
+		const before = columnYs();
+
+		expect(context.translate).toHaveBeenCalledTimes(1000);
+		expect(before).toHaveLength(3);
+
+		// 1001-й лист лёг в стороне: предел превышен
+		context.translate.mockClear();
+		carpet.deposit(21100, createLeaf({x: 21100}));
+		carpet.render(context, 21200, HEIGHT, PALETTE);
+
+		const after = columnYs();
+
+		// Снова тысяча: ушёл ровно один лист - нижний колонки 10, а не случайный
+		expect(context.translate).toHaveBeenCalledTimes(1000);
+		expect(after).toHaveLength(2);
+		// Остальные опустились на его высоту - нижний лёг там, где был второй, без дыры под ковром
+		const shift = ((HEIGHT - LEAF_SINK) - before[0]);
+
+		expect(after[0]).toBeCloseTo((before[1] + shift), 5);
+		expect(after[1]).toBeCloseTo((before[2] + shift), 5);
+		expect(after[0]).toBeLessThan(HEIGHT);
+	});
+
+	test('A full column compacts: a new leaf pushes the lowest ones into the ground instead of piling up higher', () => {
+		const carpet = createLeafCarpet(1000, {maxHeight: 5});
+
+		for (let i = 0; i < 20; i++) {
+			carpet.deposit(500, createLeaf());
 		}
 
 		carpet.render(context, 1000, HEIGHT, PALETTE);
 
-		expect(context.translate).toHaveBeenCalledTimes(600);
+		// Ковёр в колонке полон и выше не растёт; лист вносит 1.4 px, которых ковёр не принял - колонка уплотняется на них
+		expect(carpet.getHeight(500)).toBe(5);
+		// От земли до верхушки помещается слой от 0.8 до 5 px - четыре листа через 1.4 px, старшие ушли в землю
+		expect(drawnYs(context)).toEqual([0.8, 2.2, 3.6, 5].map((top) => expect.closeTo((HEIGHT - top - LEAF_SINK), 5)));
 	});
 
 	test('update() changes the carpet height limit on the fly', () => {

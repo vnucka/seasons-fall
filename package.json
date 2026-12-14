@@ -1,7 +1,7 @@
 {
 	"name": "seasons-fall",
-	"version": "1.4.0",
-	"description": "Сезонные осадки на canvas - снег, осенние листья и тополиный пух: чистый JS (ESM) без зависимостей для любого приложения; адаптеры для Vue 2 и Vue 3 - отдельные пакеты seasons-fall-vue2 и seasons-fall-vue",
+	"version": "1.5.0",
+	"description": "Сезонные осадки на canvas - снег, осенние листья, тополиный пух и лепестки сакуры: чистый JS (ESM) без зависимостей для любого приложения; адаптеры для Vue 2 и Vue 3 - отдельные пакеты seasons-fall-vue2 и seasons-fall-vue",
 	"author": {
 		"name": "Александр Галюк",
 		"url": "https://github.com/vnucka"
@@ -15,6 +15,12 @@
 		"fluff",
 		"poplar",
 		"summer",
+		"sakura",
+		"petals",
+		"cherry blossom",
+		"spring",
+		"весна",
+		"сакура",
 		"seeds",
 		"fall",
 		"seasons",
@@ -54,6 +60,11 @@
 			"types": "./types/fluffFall.d.ts",
 			"import": "./src/fluffFall.js",
 			"default": "./src/fluffFall.js"
+		},
+		"./sakura-fall": {
+			"types": "./types/sakuraFall.d.ts",
+			"import": "./src/sakuraFall.js",
+			"default": "./src/sakuraFall.js"
 		},
 		"./package.json": "./package.json"
 	},

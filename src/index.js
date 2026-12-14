@@ -2,7 +2,9 @@ export {createFall} from './createFall.js';
 export {createSnowFall, snowFallKind} from './snowFall.js';
 export {createLeavesFall, leavesFallKind, getLeafShapePath, LEAF_COLORS, LEAF_SHAPES} from './leavesFall.js';
 export {createFluffFall, fluffFallKind, createFluffSprites, FLUFF_DEFAULTS, FLUFF_SHAPES, getFluffShape} from './fluffFall.js';
+export {createSakuraFall, sakuraFallKind, getSakuraShapePath, SAKURA_COLORS, SAKURA_SHAPES} from './sakuraFall.js';
 export {createSpriteAtlas, createSpriteCarpet, createSpriteFallKind, resolveSpriteSize} from './sprite.js';
+export {createShapeCarpet, createShapeFallKind, getShapePath} from './shape.js';
 export {createSnowSurface} from './snowSurface.js';
 export {createLeafCarpet} from './leafCarpet.js';
 export {createTimedFall} from './createTimedFall.js';
@@ -43,6 +45,17 @@ export {MAX_COUNT, resolveOpacity, skipUndefinedParams} from './particle.js';
 /** @typedef {import('./sprite.js').SettledSprite} SettledSprite */
 /** @typedef {import('./fluff.js').FluffShapeId} FluffShapeId */
 /** @typedef {import('./fluff.js').FluffShape} FluffShape */
+/** @typedef {import('./shape.js').Shape} Shape */
+/** @typedef {import('./shape.js').ShapeId} ShapeId */
+/** @typedef {import('./shape.js').ShapeParams} ShapeParams */
+/** @typedef {import('./shape.js').ShapeTracer} ShapeTracer */
+/** @typedef {import('./shape.js').ShapeMotion} ShapeMotion */
+/** @typedef {import('./shape.js').ShapeCarpet} ShapeCarpet */
+/** @typedef {import('./shape.js').SettledShape} SettledShape */
+/** @typedef {import('./sakura.js').Sakura} Sakura */
+/** @typedef {import('./sakura.js').SakuraShapeId} SakuraShapeId */
+/** @typedef {import('./sakuraFall.js').SakuraParams} SakuraParams */
+/** @typedef {import('./sakuraFall.js').SakuraFall} SakuraFall */
 /** @typedef {import('./snowSurface.js').SettleParams} SettleParams */
 /** @typedef {import('./snowSurface.js').SnowSurface} SnowSurface */
 /** @typedef {import('./leafCarpet.js').LeafCarpet} LeafCarpet */

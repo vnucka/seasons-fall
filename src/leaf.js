@@ -1,4 +1,5 @@
-import {DEFAULT_Z_INDEX, getRandom, moveFallingParticle, pickColorIndex, resolveColorPalette, resolveRange} from './particle.js';
+import {DEFAULT_Z_INDEX} from './particle.js';
+import {createShapeParticleFactory, drawShape, getShapePath, moveShapeParticle} from './shape.js';
 
 /** Осенняя палитра листьев по умолчанию: от золотого до багряного. */
 export const LEAF_COLORS = ['#f2c14e', '#e8a33d', '#d97b29', '#c9552b', '#b83b1e', '#8f3a1f'];
@@ -31,36 +32,6 @@ const DEFAULT_MAX_SPEED = 70;
 
 /** Сила ветра по умолчанию, px/с: листья легче снежинок, ветер сносит их сильнее. */
 const DEFAULT_WIND = 25;
-
-/** Минимальная амплитуда раскачивания листа, px: лист «парит» шире снежинки. */
-const MIN_SWAY_AMPLITUDE = 24;
-
-/** Максимальная амплитуда раскачивания листа, px. */
-const MAX_SWAY_AMPLITUDE = 70;
-
-/** Минимальная угловая частота раскачивания, rad/с. */
-const MIN_SWAY_FREQUENCY = 0.4;
-
-/** Максимальная угловая частота раскачивания, rad/с. */
-const MAX_SWAY_FREQUENCY = 1.1;
-
-/** Минимальная угловая скорость вращения листа в плоскости экрана, rad/с: лист всегда хоть немного крутится. */
-const MIN_ROTATION_SPEED = 0.3;
-
-/** Максимальная угловая скорость вращения листа в плоскости экрана, rad/с. */
-const MAX_ROTATION_SPEED = 1.8;
-
-/** Минимальная угловая скорость переворота листа вокруг продольной оси, rad/с. */
-const MIN_FLIP_FREQUENCY = 0.8;
-
-/** Максимальная угловая скорость переворота листа вокруг продольной оси, rad/с. */
-const MAX_FLIP_FREQUENCY = 2.2;
-
-/** Минимальная видимая ширина листа при перевороте, в долях полной: лист не исчезает ребром, а сужается. */
-const MIN_FLIP_WIDTH = 0.35;
-
-/** Прозрачность самого маленького листа: он «дальше», крупные непрозрачны. */
-const MIN_OPACITY = 0.7;
 
 /** Кончик листа в единичных координатах: верх пластинки, к нему сходятся обе стороны. */
 const TIP_Y = (-0.5);
@@ -101,72 +72,27 @@ export const LEAF_DEFAULTS = {
 
 /**
  * Интерфейс листа: всё, что нужно слою от частицы (см. Particle), плюс вращение и переворот самого листа.
+ * Идентификатор силуэта - листовой: ядро параметризовано им, поэтому форма листа не «растекается» до string.
  *
- * @typedef {Object} Leaf
- * @property {number} x Позиция по горизонтали, px.
- * @property {number} y Позиция по вертикали, px.
- * @property {number} radius Половина длины листа, px: по нему считаются края экрана и оседание.
- * @property {number} size Длина листа, px.
- * @property {number} speed Скорость падения, px/с.
- * @property {number} swayAmplitude Амплитуда раскачивания, px.
- * @property {number} swayFrequency Угловая частота раскачивания, rad/с.
- * @property {number} swayPhase Фаза раскачивания, rad.
- * @property {number} rotation Угол поворота листа в плоскости экрана, rad.
- * @property {number} rotationSpeed Угловая скорость поворота, rad/с.
- * @property {number} flipPhase Фаза переворота листа вокруг продольной оси, rad.
- * @property {number} flipFrequency Угловая скорость переворота, rad/с.
- * @property {number} flip Переворот: косинус фазы. Модуль — видимая ширина листа (1 — всей плоскостью, 0 — ребром),
- * знак — какой стороной лист к зрителю.
- * @property {number} colorIndex Индекс цвета листа в палитре осадков (см. resolveColorPalette).
- * @property {number} opacity Прозрачность: от 0 (невидим) до 1 (непрозрачен).
- * @property {LeafShapeId} shape Силуэт листа.
+ * @typedef {import('./shape.js').Shape<LeafShapeId>} Leaf
  */
 
 /**
  * Интерфейс рисуемого листа — то, что нужно для отрисовки: подходит и падающему листу, и осевшему.
  *
- * @typedef {Object} LeafShape
- * @property {number} x Позиция по горизонтали, px.
- * @property {number} y Позиция по вертикали, px.
- * @property {number} size Длина листа, px.
- * @property {number} rotation Угол поворота листа в плоскости экрана, rad.
- * @property {number} flip Видимая ширина листа и сторона к зрителю (см. Leaf.flip).
- * @property {number} opacity Прозрачность: от 0 (невидим) до 1 (непрозрачен).
- * @property {LeafShapeId} shape Силуэт листа.
+ * @typedef {import('./shape.js').DrawableShape<LeafShapeId>} LeafShape
  */
 
-/**
- * Приёмник контура: команды, которыми обводится силуэт. Подходит контекст canvas, подходит и накопитель команд
- * SVG-пути — кнопки листопада рисуются тем же клёном, что падает на экран.
- *
- * @typedef {Object} LeafPathSink
- * @property {() => void} beginPath Начать новый путь.
- * @property {(x: number, y: number) => void} moveTo Перейти в точку.
- * @property {(x: number, y: number) => void} lineTo Прямая до точки.
- * @property {(cx1: number, cy1: number, cx2: number, cy2: number, x: number, y: number) => void} bezierCurveTo Кубическая кривая до точки.
- * @property {() => void} closePath Замкнуть путь.
- */
-
-/**
- * Силуэт листа: контур в единичных координатах и масштаб, в котором он рисуется.
- *
- * @typedef {Object} LeafShapeTracer
- * @property {(sink: LeafPathSink) => void} trace Обводит контур: низ черешка в точке (0, 0.5), кончик вверху (0, −0.5), длина 1.
- * @property {number} scale Масштаб силуэта в долях длины листа: лист рисуется длиной size × scale.
- */
-
-/**
- * Отрезок контура: кубическая кривая Безье [cx1, cy1, cx2, cy2, x, y] в единичных координатах.
- *
- * @typedef {[number, number, number, number, number, number]} LeafOutlineSegment
- */
+/** @typedef {import('./shape.js').ShapePathSink} LeafPathSink */
+/** @typedef {import('./shape.js').ShapeTracer} LeafShapeTracer */
+/** @typedef {import('./shape.js').ShapeOutlineSegment} LeafOutlineSegment */
 
 /**
  * Правая половина контура листа без округлого: кубические кривые Безье от кончика (0, −0.5) вниз
  * до верха черешка (STEM_HALF_WIDTH, y). Левая половина зеркальна.
  * Контуры перерисованы по референсам: опорные точки сняты с них и заново соединены кривыми.
  *
- * @typedef {LeafOutlineSegment[]} LeafHalfOutline
+ * @typedef {import('./shape.js').ShapeOutlineSegment[]} LeafHalfOutline
  */
 
 /**
@@ -257,7 +183,6 @@ const BIRCH_HALF = [
 	// Зуб 7 — самый широкий
 	[0.325, 0.075, 0.334, 0.09, 0.335, 0.098],
 	// Свод основания — к черешку
-	[0.327, 0.148, 0.295, 0.213, 0.262, 0.243],
 	[0.2, 0.27, 0.07, 0.318, STEM_HALF_WIDTH, 0.4],
 ];
 
@@ -266,7 +191,7 @@ const BIRCH_HALF = [
  * Черешок — узкий хвостик внизу: по нему лист узнаётся даже в мелком размере. Пластинка с округлым основанием,
  * самым широким местом чуть ниже середины и острым кончиком.
  *
- * @param {LeafPathSink} sink
+ * @param {import('./shape.js').ShapePathSink} sink
  */
 const traceOvalLeaf = (sink) => {
 	sink.beginPath();
@@ -299,10 +224,10 @@ const mirrorHalfOutline = (half) => {
 	/**
 	 * Зеркальный отрезок: та же кривая, но идущая в обратную сторону — в точку, где она начиналась.
 	 *
-	 * @param {LeafOutlineSegment} segment
+	 * @param {import('./shape.js').ShapeOutlineSegment} segment
 	 * @param {number} index Порядковый номер отрезка в обратном порядке.
 	 *
-	 * @returns {LeafOutlineSegment}
+	 * @returns {import('./shape.js').ShapeOutlineSegment}
 	 */
 	const mirrorSegment = (segment, index) => {
 		const end = points[half.length - index - 1];
@@ -316,7 +241,7 @@ const mirrorHalfOutline = (half) => {
 /**
  * Обвести контур листа по правой половине: кончик, правая сторона, черешок, зеркальная левая сторона.
  *
- * @param {LeafPathSink} sink
+ * @param {import('./shape.js').ShapePathSink} sink
  * @param {LeafHalfOutline} half
  */
 const traceHalfOutlineLeaf = (sink, half) => {
@@ -353,38 +278,22 @@ const OAK_SCALE = 0.9;
 /**
  * Силуэт округлого листа — эталон: его длина и есть длина листа; им рисуется и незнакомый силуэт.
  *
- * @type {LeafShapeTracer}
+ * @type {import('./shape.js').ShapeTracer}
  */
 const OVAL_LEAF = {trace: traceOvalLeaf, scale: 1};
 
 /**
  * Силуэты листьев по идентификатору. Округлый и берёзовый рисуются в свою длину (масштаб 1).
+ * Округлый стоит первым — он рисуется, когда идентификатор незнаком реестру.
  *
- * @type {Map<LeafShapeId, LeafShapeTracer>}
+ * @type {Map<LeafShapeId, import('./shape.js').ShapeTracer>}
  */
-const LEAF_SHAPE_TRACERS = new Map([
+export const LEAF_SHAPE_TRACERS = new Map([
 	['oval', OVAL_LEAF],
 	['maple', {trace: (context) => traceHalfOutlineLeaf(context, MAPLE_HALF), scale: MAPLE_SCALE}],
 	['oak', {trace: (context) => traceHalfOutlineLeaf(context, OAK_HALF), scale: OAK_SCALE}],
 	['birch', {trace: (context) => traceHalfOutlineLeaf(context, BIRCH_HALF), scale: 1}],
 ]);
-
-/**
- * Отобрать силуэты листьев из параметра shapes: неизвестные отсеиваются; пустой список или не список — все четыре.
- *
- * @param {LeafShapeId[]|undefined} shapes
- *
- * @returns {LeafShapeId[]}
- */
-const resolveLeafShapes = (shapes) => {
-	if (false === Array.isArray(shapes)) {
-		return LEAF_SHAPES;
-	}
-
-	const known = shapes.filter((shape) => LEAF_SHAPES.includes(shape));
-
-	return (0 === known.length ? LEAF_SHAPES : known);
-};
 
 /**
  * Создать лист со случайными параметрами: размер, скорость, палитра и силуэт — из диапазонов и набора параметров.
@@ -395,65 +304,17 @@ const resolveLeafShapes = (shapes) => {
  * // Только кленовые листья длиной 40 px
  * createLeaf(1920, 1080, {shapes: ['maple'], minSize: 40, maxSize: 40}, false);
  *
- * @param {number} width
- * @param {number} height
- * @param {LeafParams} params
- * @param {boolean} isStatic
- *
- * @returns {Leaf}
+ * @type {(width: number, height: number, params: LeafParams, isStatic: boolean) => Leaf}
  */
-export const createLeaf = (width, height, params, isStatic) => {
-	const [minSize, maxSize]   = resolveRange((params.minSize ?? DEFAULT_MIN_SIZE), (params.maxSize ?? DEFAULT_MAX_SIZE));
-	const [minSpeed, maxSpeed] = resolveRange((params.minSpeed ?? DEFAULT_MIN_SPEED), (params.maxSpeed ?? DEFAULT_MAX_SPEED));
-	const size                 = getRandom(minSize, maxSize);
-	const sizeRatio            = (0 === (maxSize - minSize) ? 1 : ((size - minSize) / (maxSize - minSize)));
-	const palette              = resolveColorPalette(params.color, LEAF_COLORS);
-	const shapes               = resolveLeafShapes(params.shapes);
-
-	return {
-		x:             getRandom(0, width),
-		// Над краем листья распределены так же равномерно, как по экрану, — плотность листопада сразу выходит на рабочую
-		y:             (isStatic ? getRandom(0, height) : getRandom(-height, -(size / 2))),
-		radius:        (size / 2),
-		size,
-		speed:         getRandom(minSpeed, maxSpeed),
-		// Мелкий лист «дальше» — прозрачнее, крупный непрозрачен
-		opacity:       (MIN_OPACITY + ((1 - MIN_OPACITY) * sizeRatio)),
-		swayAmplitude: getRandom(MIN_SWAY_AMPLITUDE, MAX_SWAY_AMPLITUDE),
-		swayFrequency: getRandom(MIN_SWAY_FREQUENCY, MAX_SWAY_FREQUENCY),
-		swayPhase:     getRandom(0, (2 * Math.PI)),
-		// Крутится в обе стороны с равной вероятностью
-		rotation:      getRandom(0, (2 * Math.PI)),
-		rotationSpeed: ((MIN_ROTATION_SPEED + getRandom(0, (MAX_ROTATION_SPEED - MIN_ROTATION_SPEED))) * (0.5 > Math.random() ? 1 : -1)),
-		flipPhase:     getRandom(0, (2 * Math.PI)),
-		flipFrequency: getRandom(MIN_FLIP_FREQUENCY, MAX_FLIP_FREQUENCY),
-		flip:          1,
-		colorIndex:    pickColorIndex(palette),
-		shape:         shapes[Math.floor(Math.random() * shapes.length)],
-	};
-};
+export const createLeaf = createShapeParticleFactory({defaults: LEAF_DEFAULTS, shapes: LEAF_SHAPE_TRACERS});
 
 /**
  * Сместить лист на один кадр: падение, раскачивание, снос ветром, вращение и переворот, заворот за края экрана,
  * оседание на ковре.
  *
- * @param {Leaf} leaf
- * @param {number} deltaSeconds
- * @param {number} wind
- * @param {number} width
- * @param {number} height
- * @param {boolean} [isSpawning] Появляются ли новые листья.
- * @param {import('./particle.js').FallSurface<Leaf>|null} [surface] Покров, на который оседает лист; null — улетает за край экрана.
- *
- * @returns {boolean} Остался ли лист в листопаде: false — улетел за нижнюю границу и не будет перерождён.
+ * @type {(leaf: Leaf, deltaSeconds: number, wind: number, width: number, height: number, isSpawning?: boolean, surface?: import('./particle.js').FallSurface<Leaf>|null) => boolean}
  */
-export const moveLeaf = (leaf, deltaSeconds, wind, width, height, isSpawning = true, surface = null) => {
-	leaf.rotation  = (leaf.rotation + (leaf.rotationSpeed * deltaSeconds));
-	leaf.flipPhase = (leaf.flipPhase + (leaf.flipFrequency * deltaSeconds));
-	leaf.flip      = Math.cos(leaf.flipPhase);
-
-	return moveFallingParticle(leaf, deltaSeconds, wind, width, height, isSpawning, surface);
-};
+export const moveLeaf = moveShapeParticle;
 
 /**
  * Нарисовать лист: сплошной силуэт своего очертания — с черешком, без прожилков, — повёрнутый на leaf.rotation
@@ -466,32 +327,7 @@ export const moveLeaf = (leaf, deltaSeconds, wind, width, height, isSpawning = t
  * @param {string} color
  * @param {number} [opacity] Множитель прозрачности листа: прозрачность слоя при отрисовке (1 — лист со своей прозрачностью).
  */
-export const drawLeaf = (context, leaf, color, opacity = 1) => {
-	// Видимая ширина листа меняется по перевороту — от 35% до полной
-	const flipWidth = (MIN_FLIP_WIDTH + ((1 - MIN_FLIP_WIDTH) * Math.abs(leaf.flip)));
-	const shape      = (LEAF_SHAPE_TRACERS.get(leaf.shape) ?? OVAL_LEAF);
-	const drawSize   = (leaf.size * shape.scale);
-
-	context.globalAlpha = (leaf.opacity * opacity);
-	context.fillStyle   = color;
-	context.save();
-	context.translate(leaf.x, leaf.y);
-	context.rotate(leaf.rotation);
-	// Отрицательный масштаб по горизонтали отражает лист: он повернулся другой стороной
-	context.scale((flipWidth * drawSize * (0 <= leaf.flip ? 1 : -1)), drawSize);
-	shape.trace(context);
-	context.fill();
-	context.restore();
-};
-
-/**
- * Округлить координату пути до тысячных: в единичных координатах листа этого хватает с запасом, а путь остаётся коротким.
- *
- * @param {number} value
- *
- * @returns {string}
- */
-const formatPathCoordinate = (value) => String((Math.round(value * 1000) / 1000));
+export const drawLeaf = (context, leaf, color, opacity = 1) => drawShape(context, leaf, color, LEAF_SHAPE_TRACERS, opacity);
 
 /**
  * SVG-путь силуэта листа — в тех же единичных координатах, что и на canvas: кончик в (0, −0.5), низ черешка в (0, 0.5),
@@ -505,17 +341,4 @@ const formatPathCoordinate = (value) => String((Math.round(value * 1000) / 1000)
  *
  * @returns {string} Атрибут d элемента <path>.
  */
-export const getLeafShapePath = (shape) => {
-	/** Команды пути по порядку. */
-	const commands = /** @type {string[]} */ ([]);
-
-	(LEAF_SHAPE_TRACERS.get(shape) ?? OVAL_LEAF).trace({
-		beginPath:     () => {},
-		moveTo:        (x, y) => commands.push(`M${formatPathCoordinate(x)} ${formatPathCoordinate(y)}`),
-		lineTo:        (x, y) => commands.push(`L${formatPathCoordinate(x)} ${formatPathCoordinate(y)}`),
-		bezierCurveTo: (cx1, cy1, cx2, cy2, x, y) => commands.push(`C${formatPathCoordinate(cx1)} ${formatPathCoordinate(cy1)} ${formatPathCoordinate(cx2)} ${formatPathCoordinate(cy2)} ${formatPathCoordinate(x)} ${formatPathCoordinate(y)}`),
-		closePath:     () => commands.push('Z'),
-	});
-
-	return commands.join(' ');
-};
+export const getLeafShapePath = (shape) => getShapePath(LEAF_SHAPE_TRACERS.get(shape) ?? OVAL_LEAF);

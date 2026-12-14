@@ -1,4 +1,4 @@
-/*! seasons-fall v1.4.0 - MIT License - Copyright (c) 2026 Александр Галюк - https://github.com/vnucka/seasons-fall */
+/*! seasons-fall v1.5.0 - MIT License - Copyright (c) 2026 Александр Галюк - https://github.com/vnucka/seasons-fall */
 "use strict";
 var SeasonsFall = (() => {
   var __defProp = Object.defineProperty;
@@ -27,12 +27,17 @@ var SeasonsFall = (() => {
     LEAF_COLORS: () => LEAF_COLORS,
     LEAF_SHAPES: () => LEAF_SHAPES,
     MAX_COUNT: () => MAX_COUNT,
+    SAKURA_COLORS: () => SAKURA_COLORS,
+    SAKURA_SHAPES: () => SAKURA_SHAPES,
     createFall: () => createFall,
     createFluffFall: () => createFluffFall,
     createFluffSprites: () => createFluffSprites,
     createLeafCarpet: () => createLeafCarpet,
     createLeavesFall: () => createLeavesFall,
     createRandomWind: () => createRandomWind,
+    createSakuraFall: () => createSakuraFall,
+    createShapeCarpet: () => createShapeCarpet,
+    createShapeFallKind: () => createShapeFallKind,
     createSnowFall: () => createSnowFall,
     createSnowSurface: () => createSnowSurface,
     createSpriteAtlas: () => createSpriteAtlas,
@@ -42,9 +47,12 @@ var SeasonsFall = (() => {
     fluffFallKind: () => fluffFallKind,
     getFluffShape: () => getFluffShape,
     getLeafShapePath: () => getLeafShapePath,
+    getSakuraShapePath: () => getSakuraShapePath,
+    getShapePath: () => getShapePath,
     leavesFallKind: () => leavesFallKind,
     resolveOpacity: () => resolveOpacity,
     resolveSpriteSize: () => resolveSpriteSize,
+    sakuraFallKind: () => sakuraFallKind,
     skipUndefinedParams: () => skipUndefinedParams,
     snowFallKind: () => snowFallKind
   });
@@ -715,21 +723,25 @@ var SeasonsFall = (() => {
       depthGradient = null;
       depthGradientHeight = -1;
     };
-    const melt = (deltaSeconds, isFinishing) => {
-      if (0 >= deltaSeconds) {
-        return;
-      }
-      const inflowNow = pendingArea / deltaSeconds / heights.length;
-      const smoothing = 1 - Math.exp(-deltaSeconds / INFLOW_TAU_SECONDS);
-      pendingArea = 0;
-      inflow += (inflowNow - inflow) * smoothing;
-      const baseRate = null === meltRate ? MELT_BALANCE * inflow : meltRate;
-      const amount = (isFinishing ? Math.max(baseRate, maxHeight / FINISH_MELT_SECONDS) : baseRate) * deltaSeconds;
+    const sink = (amount) => {
       for (const column of heights.keys()) {
         if (0 < heights[column]) {
           heights[column] = Math.max(0, heights[column] - amount);
         }
       }
+    };
+    const melt = (deltaSeconds, isFinishing, balance = MELT_BALANCE) => {
+      if (0 >= deltaSeconds) {
+        return 0;
+      }
+      const inflowNow = pendingArea / deltaSeconds / heights.length;
+      const smoothing = 1 - Math.exp(-deltaSeconds / INFLOW_TAU_SECONDS);
+      pendingArea = 0;
+      inflow += (inflowNow - inflow) * smoothing;
+      const baseRate = null === meltRate ? balance * inflow : meltRate;
+      const amount = (isFinishing ? Math.max(baseRate, maxHeight / FINISH_MELT_SECONDS) : baseRate) * deltaSeconds;
+      sink(amount);
+      return amount;
     };
     const isEmpty = () => {
       for (const height of heights) {
@@ -782,6 +794,7 @@ var SeasonsFall = (() => {
       deposit,
       update,
       melt,
+      sink,
       render,
       isEmpty,
       resize
@@ -842,6 +855,291 @@ var SeasonsFall = (() => {
     return createFall(snowFallKind, params, options);
   };
 
+  // src/carpet.js
+  var DEFAULT_MAX_HEIGHT2 = 24;
+  var DEFAULT_MELT_RATE = 0.04;
+  var CARPET_MELT_BALANCE = 1.1;
+  var FADE_HEIGHT = 2;
+  var MAX_SETTLED = 1e3;
+  var resolveCarpetParams = (params) => {
+    var _a;
+    return {
+      maxHeight: Math.max(0, (_a = params.maxHeight) != null ? _a : DEFAULT_MAX_HEIGHT2),
+      meltRate: void 0 === params.meltRate || null === params.meltRate ? null : Math.max(0, params.meltRate)
+    };
+  };
+  var createCarpet = (width, params, options) => {
+    const { depositSize, settle, draw } = options;
+    let { maxHeight, meltRate } = resolveCarpetParams(params);
+    let color = void 0 === params.color ? null : params.color;
+    let opacity = resolveOpacity(params.opacity);
+    const cover = createSnowSurface(width, { maxHeight, meltRate: null === meltRate ? void 0 : meltRate });
+    let settled = [];
+    const columnOf = (x) => Math.round(x);
+    const dropSunk = () => {
+      settled = settled.filter((record) => 0 < record.top);
+    };
+    const compact = (column, shift) => {
+      if (0 >= shift) {
+        return;
+      }
+      let sunk = false;
+      for (const record of settled) {
+        if (column === columnOf(record.x)) {
+          record.top -= shift;
+          sunk = sunk || 0 >= record.top;
+        }
+      }
+      if (sunk) {
+        dropSunk();
+      }
+    };
+    const compactThickest = () => {
+      let column = null;
+      let depth = -1;
+      let shift = 0;
+      for (const record of settled) {
+        const buried = cover.getHeight(record.x) - record.top;
+        if (depth < buried) {
+          column = columnOf(record.x);
+          depth = buried;
+          shift = record.top;
+        }
+      }
+      if (null !== column) {
+        compact(column, shift);
+      }
+    };
+    const deposit = (x, particle) => {
+      if (0 >= maxHeight) {
+        return;
+      }
+      const before = cover.getHeight(x);
+      cover.deposit(x, depositSize);
+      const top = cover.getHeight(x);
+      compact(columnOf(x), depositSize - (top - before));
+      const fields = settle(particle);
+      settled.push({ x, y: 0, top, opacity: fields.baseOpacity, ...fields });
+      if (MAX_SETTLED < settled.length) {
+        compactThickest();
+      }
+    };
+    const update = (newParams) => {
+      ({ maxHeight, meltRate } = resolveCarpetParams(newParams));
+      cover.update({ maxHeight, meltRate: null === meltRate ? void 0 : meltRate });
+      color = void 0 === newParams.color ? null : newParams.color;
+      opacity = resolveOpacity(newParams.opacity);
+    };
+    const melt = (deltaSeconds, isFinishing) => {
+      let amount = cover.melt(deltaSeconds, isFinishing, CARPET_MELT_BALANCE);
+      if (null === meltRate) {
+        const minimum = DEFAULT_MELT_RATE * deltaSeconds;
+        if (minimum > amount) {
+          cover.sink(minimum - amount);
+          amount = minimum;
+        }
+      }
+      if (cover.isEmpty()) {
+        settled = [];
+        return amount;
+      }
+      if (0 >= amount) {
+        return 0;
+      }
+      let sunk = false;
+      for (const record of settled) {
+        record.top -= amount;
+        sunk = sunk || 0 >= record.top;
+      }
+      if (sunk) {
+        dropSunk();
+      }
+      return amount;
+    };
+    const render = (context, layerWidth, layerHeight, palette, pixelRatio = 1) => {
+      const paint = { palette, pixelRatio, color, opacity };
+      for (const record of settled) {
+        if (record.x >= layerWidth) {
+          continue;
+        }
+        record.y = layerHeight - record.top - record.size * record.groundSink;
+        record.opacity = record.baseOpacity * Math.min(1, Math.max(0, record.top / FADE_HEIGHT));
+        draw(context, record, paint);
+      }
+    };
+    const resize = (newWidth) => {
+      cover.resize(newWidth);
+      settled = settled.filter((record) => record.x < newWidth);
+    };
+    return {
+      getHeight: cover.getHeight,
+      deposit,
+      update,
+      melt,
+      render,
+      isEmpty: cover.isEmpty,
+      resize
+    };
+  };
+
+  // src/shape.js
+  var DEFAULT_MIN_SWAY_AMPLITUDE = 24;
+  var DEFAULT_MAX_SWAY_AMPLITUDE = 70;
+  var DEFAULT_MIN_SWAY_FREQUENCY = 0.4;
+  var DEFAULT_MAX_SWAY_FREQUENCY = 1.1;
+  var DEFAULT_MIN_ROTATION_SPEED = 0.3;
+  var DEFAULT_MAX_ROTATION_SPEED = 1.8;
+  var DEFAULT_MIN_FLIP_FREQUENCY = 0.8;
+  var DEFAULT_MAX_FLIP_FREQUENCY = 2.2;
+  var DEFAULT_MIN_OPACITY = 0.7;
+  var DEFAULT_MIN_FLIP_WIDTH = 0.35;
+  var SHAPE_DEPOSIT_SIZE = 1.4;
+  var GROUND_SINK = 0.15;
+  var MAX_GROUND_TILT = 0.5;
+  var MIN_LYING_FLIP = 0.6;
+  var formatPathCoordinate = (value) => String(Math.round(value * 1e3) / 1e3);
+  var resolveTracer = (tracers, shape) => {
+    const known = tracers.get(shape);
+    return void 0 === known ? (
+      /** @type {ShapeTracer} */
+      tracers.values().next().value
+    ) : known;
+  };
+  var resolveShapeIds = (shapes, knownIds) => {
+    if (false === Array.isArray(shapes)) {
+      return knownIds;
+    }
+    const known = shapes.filter((shape) => knownIds.includes(
+      /** @type {Id} */
+      shape
+    ));
+    return 0 === known.length ? knownIds : (
+      /** @type {Id[]} */
+      known
+    );
+  };
+  var createShapeParticleFactory = ({ defaults, shapes, motion = {} }) => {
+    var _a, _b, _c, _d, _e;
+    const knownIds = Array.from(shapes.keys());
+    const [minSwayAmplitude, maxSwayAmplitude] = (_a = motion.swayAmplitude) != null ? _a : [DEFAULT_MIN_SWAY_AMPLITUDE, DEFAULT_MAX_SWAY_AMPLITUDE];
+    const [minSwayFrequency, maxSwayFrequency] = (_b = motion.swayFrequency) != null ? _b : [DEFAULT_MIN_SWAY_FREQUENCY, DEFAULT_MAX_SWAY_FREQUENCY];
+    const [minRotationSpeed, maxRotationSpeed] = (_c = motion.rotationSpeed) != null ? _c : [DEFAULT_MIN_ROTATION_SPEED, DEFAULT_MAX_ROTATION_SPEED];
+    const [minFlipFrequency, maxFlipFrequency] = (_d = motion.flipFrequency) != null ? _d : [DEFAULT_MIN_FLIP_FREQUENCY, DEFAULT_MAX_FLIP_FREQUENCY];
+    const minOpacity = (_e = motion.minOpacity) != null ? _e : DEFAULT_MIN_OPACITY;
+    const swayAmplitudeRange = resolveRange(minSwayAmplitude, maxSwayAmplitude);
+    const swayFrequencyRange = resolveRange(minSwayFrequency, maxSwayFrequency);
+    const rotationSpeedRange = resolveRange(minRotationSpeed, maxRotationSpeed);
+    const flipFrequencyRange = resolveRange(minFlipFrequency, maxFlipFrequency);
+    return (width, height, params, isStatic) => {
+      var _a2, _b2, _c2, _d2;
+      const [minSize, maxSize] = resolveRange((_a2 = params.minSize) != null ? _a2 : defaults.minSize, (_b2 = params.maxSize) != null ? _b2 : defaults.maxSize);
+      const [minSpeed, maxSpeed] = resolveRange((_c2 = params.minSpeed) != null ? _c2 : defaults.minSpeed, (_d2 = params.maxSpeed) != null ? _d2 : defaults.maxSpeed);
+      const size = getRandom(minSize, maxSize);
+      const sizeRatio = 0 === maxSize - minSize ? 1 : (size - minSize) / (maxSize - minSize);
+      const palette = resolveColorPalette(params.color, defaults.color);
+      const chosen = (
+        /** @type {Id[]} */
+        resolveShapeIds(params.shapes, knownIds)
+      );
+      const rotationSpeed = rotationSpeedRange[0] + getRandom(0, rotationSpeedRange[1] - rotationSpeedRange[0]);
+      return {
+        x: getRandom(0, width),
+        // Над краем частицы распределены так же равномерно, как по экрану, - плотность осадков сразу выходит на рабочую
+        y: isStatic ? getRandom(0, height) : getRandom(-height, -(size / 2)),
+        radius: size / 2,
+        size,
+        speed: getRandom(minSpeed, maxSpeed),
+        // Мелкая частица «дальше» - прозрачнее, крупная непрозрачна
+        opacity: minOpacity + (1 - minOpacity) * sizeRatio,
+        swayAmplitude: getRandom(...swayAmplitudeRange),
+        swayFrequency: getRandom(...swayFrequencyRange),
+        swayPhase: getRandom(0, 2 * Math.PI),
+        // Крутится в обе стороны с равной вероятностью
+        rotation: getRandom(0, 2 * Math.PI),
+        rotationSpeed: 0 === rotationSpeed || 0.5 > Math.random() ? rotationSpeed : -rotationSpeed,
+        flipPhase: getRandom(0, 2 * Math.PI),
+        flipFrequency: getRandom(...flipFrequencyRange),
+        // Только родилась - лежит всей плоскостью к зрителю
+        flip: 1,
+        colorIndex: pickColorIndex(palette),
+        shape: chosen[Math.floor(Math.random() * chosen.length)]
+      };
+    };
+  };
+  var moveShapeParticle = (particle, deltaSeconds, wind, width, height, isSpawning = true, surface = null) => {
+    particle.rotation = particle.rotation + particle.rotationSpeed * deltaSeconds;
+    particle.flipPhase = particle.flipPhase + particle.flipFrequency * deltaSeconds;
+    particle.flip = Math.cos(particle.flipPhase);
+    return moveFallingParticle(particle, deltaSeconds, wind, width, height, isSpawning, surface);
+  };
+  var drawShape = (context, shape, color, tracers, opacity = 1, minFlipWidth = DEFAULT_MIN_FLIP_WIDTH) => {
+    const flipWidth = minFlipWidth + (1 - minFlipWidth) * Math.abs(shape.flip);
+    const tracer = resolveTracer(tracers, shape.shape);
+    const drawSize = shape.size * tracer.scale;
+    context.globalAlpha = shape.opacity * opacity;
+    context.fillStyle = color;
+    context.save();
+    context.translate(shape.x, shape.y);
+    context.rotate(shape.rotation);
+    context.scale(flipWidth * drawSize * (0 <= shape.flip ? 1 : -1), drawSize);
+    tracer.trace(context);
+    context.fill();
+    context.restore();
+  };
+  var renderShapes = (context, particles, palette, tracers, _pixelRatio = 1, opacity = 1, minFlipWidth = DEFAULT_MIN_FLIP_WIDTH) => {
+    for (const particle of particles) {
+      drawShape(context, particle, palette[particle.colorIndex % palette.length], tracers, opacity, minFlipWidth);
+    }
+  };
+  var getShapePath = (tracer) => {
+    const commands = (
+      /** @type {string[]} */
+      []
+    );
+    tracer.trace({
+      beginPath: () => {
+      },
+      moveTo: (x, y) => commands.push(`M${formatPathCoordinate(x)} ${formatPathCoordinate(y)}`),
+      lineTo: (x, y) => commands.push(`L${formatPathCoordinate(x)} ${formatPathCoordinate(y)}`),
+      bezierCurveTo: (cx1, cy1, cx2, cy2, x, y) => commands.push(`C${formatPathCoordinate(cx1)} ${formatPathCoordinate(cy1)} ${formatPathCoordinate(cx2)} ${formatPathCoordinate(cy2)} ${formatPathCoordinate(x)} ${formatPathCoordinate(y)}`),
+      closePath: () => commands.push("Z")
+    });
+    return commands.join(" ");
+  };
+  var createShapeCarpet = (width, params, tracers) => {
+    const options = {
+      depositSize: SHAPE_DEPOSIT_SIZE,
+      // Лежит горизонтально, с небольшим наклоном в любую сторону, плашмя любой стороной к зрителю
+      settle: (particle) => ({
+        size: particle.size,
+        shape: particle.shape,
+        colorIndex: particle.colorIndex,
+        baseOpacity: particle.opacity,
+        groundSink: GROUND_SINK,
+        rotation: Math.PI / 2 + getRandom(-MAX_GROUND_TILT, MAX_GROUND_TILT),
+        flip: (0.5 > Math.random() ? 1 : -1) * getRandom(MIN_LYING_FLIP, 1)
+      }),
+      // Прозрачность частицы (с таянием у земли) и ковра перемножаются внутри drawShape
+      draw: (context, record, paint) => drawShape(context, record, null === paint.color ? paint.palette[record.colorIndex % paint.palette.length] : paint.color, tracers, paint.opacity)
+    };
+    return createCarpet(width, params, options);
+  };
+  var createShapeFallKind = ({ id, defaults, density, shapes, motion = {}, surface = "carpet" }) => {
+    var _a;
+    const minFlipWidth = (_a = motion.minFlipWidth) != null ? _a : DEFAULT_MIN_FLIP_WIDTH;
+    return {
+      id,
+      defaults,
+      density,
+      createParticle: createShapeParticleFactory({ defaults, shapes, motion }),
+      moveParticle: moveShapeParticle,
+      /** Нарисовать все частицы залитыми контурами - в повороте, с переворотом и со своей прозрачностью. */
+      renderParticles: (context, particles, palette, pixelRatio = 1, opacity = 1) => renderShapes(context, particles, palette, shapes, pixelRatio, opacity, minFlipWidth),
+      /** На что частицы оседают при settle: ковёр из самих частиц (по умолчанию) либо ничего. */
+      createSurface: "carpet" === surface ? (width, settleParams) => createShapeCarpet(width, settleParams, shapes) : void 0
+    };
+  };
+
   // src/leaf.js
   var LEAF_COLORS = ["#f2c14e", "#e8a33d", "#d97b29", "#c9552b", "#b83b1e", "#8f3a1f"];
   var LEAF_SHAPES = ["oval", "maple", "oak", "birch"];
@@ -850,16 +1148,6 @@ var SeasonsFall = (() => {
   var DEFAULT_MIN_SPEED2 = 30;
   var DEFAULT_MAX_SPEED2 = 70;
   var DEFAULT_WIND2 = 25;
-  var MIN_SWAY_AMPLITUDE2 = 24;
-  var MAX_SWAY_AMPLITUDE2 = 70;
-  var MIN_SWAY_FREQUENCY2 = 0.4;
-  var MAX_SWAY_FREQUENCY2 = 1.1;
-  var MIN_ROTATION_SPEED = 0.3;
-  var MAX_ROTATION_SPEED = 1.8;
-  var MIN_FLIP_FREQUENCY = 0.8;
-  var MAX_FLIP_FREQUENCY = 2.2;
-  var MIN_FLIP_WIDTH = 0.35;
-  var MIN_OPACITY2 = 0.7;
   var TIP_Y = -0.5;
   var STEM_BOTTOM = 0.5;
   var STEM_TOP = 0.32;
@@ -941,7 +1229,6 @@ var SeasonsFall = (() => {
     // Зуб 7 — самый широкий
     [0.325, 0.075, 0.334, 0.09, 0.335, 0.098],
     // Свод основания — к черешку
-    [0.327, 0.148, 0.295, 0.213, 0.262, 0.243],
     [0.2, 0.27, 0.07, 0.318, STEM_HALF_WIDTH, 0.4]
   ];
   var traceOvalLeaf = (sink) => {
@@ -984,160 +1271,10 @@ var SeasonsFall = (() => {
     ["oak", { trace: (context) => traceHalfOutlineLeaf(context, OAK_HALF), scale: OAK_SCALE }],
     ["birch", { trace: (context) => traceHalfOutlineLeaf(context, BIRCH_HALF), scale: 1 }]
   ]);
-  var resolveLeafShapes = (shapes) => {
-    if (false === Array.isArray(shapes)) {
-      return LEAF_SHAPES;
-    }
-    const known = shapes.filter((shape) => LEAF_SHAPES.includes(shape));
-    return 0 === known.length ? LEAF_SHAPES : known;
-  };
-  var createLeaf = (width, height, params, isStatic) => {
-    var _a, _b, _c, _d;
-    const [minSize, maxSize] = resolveRange((_a = params.minSize) != null ? _a : DEFAULT_MIN_SIZE2, (_b = params.maxSize) != null ? _b : DEFAULT_MAX_SIZE2);
-    const [minSpeed, maxSpeed] = resolveRange((_c = params.minSpeed) != null ? _c : DEFAULT_MIN_SPEED2, (_d = params.maxSpeed) != null ? _d : DEFAULT_MAX_SPEED2);
-    const size = getRandom(minSize, maxSize);
-    const sizeRatio = 0 === maxSize - minSize ? 1 : (size - minSize) / (maxSize - minSize);
-    const palette = resolveColorPalette(params.color, LEAF_COLORS);
-    const shapes = resolveLeafShapes(params.shapes);
-    return {
-      x: getRandom(0, width),
-      // Над краем листья распределены так же равномерно, как по экрану, — плотность листопада сразу выходит на рабочую
-      y: isStatic ? getRandom(0, height) : getRandom(-height, -(size / 2)),
-      radius: size / 2,
-      size,
-      speed: getRandom(minSpeed, maxSpeed),
-      // Мелкий лист «дальше» — прозрачнее, крупный непрозрачен
-      opacity: MIN_OPACITY2 + (1 - MIN_OPACITY2) * sizeRatio,
-      swayAmplitude: getRandom(MIN_SWAY_AMPLITUDE2, MAX_SWAY_AMPLITUDE2),
-      swayFrequency: getRandom(MIN_SWAY_FREQUENCY2, MAX_SWAY_FREQUENCY2),
-      swayPhase: getRandom(0, 2 * Math.PI),
-      // Крутится в обе стороны с равной вероятностью
-      rotation: getRandom(0, 2 * Math.PI),
-      rotationSpeed: (MIN_ROTATION_SPEED + getRandom(0, MAX_ROTATION_SPEED - MIN_ROTATION_SPEED)) * (0.5 > Math.random() ? 1 : -1),
-      flipPhase: getRandom(0, 2 * Math.PI),
-      flipFrequency: getRandom(MIN_FLIP_FREQUENCY, MAX_FLIP_FREQUENCY),
-      flip: 1,
-      colorIndex: pickColorIndex(palette),
-      shape: shapes[Math.floor(Math.random() * shapes.length)]
-    };
-  };
-  var moveLeaf = (leaf, deltaSeconds, wind, width, height, isSpawning = true, surface = null) => {
-    leaf.rotation = leaf.rotation + leaf.rotationSpeed * deltaSeconds;
-    leaf.flipPhase = leaf.flipPhase + leaf.flipFrequency * deltaSeconds;
-    leaf.flip = Math.cos(leaf.flipPhase);
-    return moveFallingParticle(leaf, deltaSeconds, wind, width, height, isSpawning, surface);
-  };
-  var drawLeaf = (context, leaf, color, opacity = 1) => {
-    var _a;
-    const flipWidth = MIN_FLIP_WIDTH + (1 - MIN_FLIP_WIDTH) * Math.abs(leaf.flip);
-    const shape = (_a = LEAF_SHAPE_TRACERS.get(leaf.shape)) != null ? _a : OVAL_LEAF;
-    const drawSize = leaf.size * shape.scale;
-    context.globalAlpha = leaf.opacity * opacity;
-    context.fillStyle = color;
-    context.save();
-    context.translate(leaf.x, leaf.y);
-    context.rotate(leaf.rotation);
-    context.scale(flipWidth * drawSize * (0 <= leaf.flip ? 1 : -1), drawSize);
-    shape.trace(context);
-    context.fill();
-    context.restore();
-  };
-  var formatPathCoordinate = (value) => String(Math.round(value * 1e3) / 1e3);
+  var createLeaf = createShapeParticleFactory({ defaults: LEAF_DEFAULTS, shapes: LEAF_SHAPE_TRACERS });
   var getLeafShapePath = (shape) => {
     var _a;
-    const commands = (
-      /** @type {string[]} */
-      []
-    );
-    ((_a = LEAF_SHAPE_TRACERS.get(shape)) != null ? _a : OVAL_LEAF).trace({
-      beginPath: () => {
-      },
-      moveTo: (x, y) => commands.push(`M${formatPathCoordinate(x)} ${formatPathCoordinate(y)}`),
-      lineTo: (x, y) => commands.push(`L${formatPathCoordinate(x)} ${formatPathCoordinate(y)}`),
-      bezierCurveTo: (cx1, cy1, cx2, cy2, x, y) => commands.push(`C${formatPathCoordinate(cx1)} ${formatPathCoordinate(cy1)} ${formatPathCoordinate(cx2)} ${formatPathCoordinate(cy2)} ${formatPathCoordinate(x)} ${formatPathCoordinate(y)}`),
-      closePath: () => commands.push("Z")
-    });
-    return commands.join(" ");
-  };
-
-  // src/leafCarpet.js
-  var DEFAULT_MAX_HEIGHT2 = 24;
-  var DEFAULT_MELT_RATE = 0.04;
-  var LEAF_DEPOSIT_SIZE = 1.4;
-  var FADE_HEIGHT = 2;
-  var GROUND_SINK = 0.15;
-  var MAX_GROUND_TILT = 0.5;
-  var MAX_SETTLED_LEAVES = 600;
-  var resolveCarpetParams = (params) => {
-    var _a, _b;
-    return {
-      maxHeight: (_a = params.maxHeight) != null ? _a : DEFAULT_MAX_HEIGHT2,
-      meltRate: (_b = params.meltRate) != null ? _b : DEFAULT_MELT_RATE
-    };
-  };
-  var createLeafCarpet = (width, params = {}) => {
-    const cover = createSnowSurface(width, resolveCarpetParams(params));
-    let color = void 0 === params.color ? null : params.color;
-    let opacity = resolveOpacity(params.opacity);
-    let leaves = [];
-    const deposit = (x, leaf) => {
-      cover.deposit(x, LEAF_DEPOSIT_SIZE);
-      leaves.push({
-        x,
-        y: 0,
-        top: cover.getHeight(x),
-        size: leaf.size,
-        shape: leaf.shape,
-        rotation: Math.PI / 2 + getRandom(-MAX_GROUND_TILT, MAX_GROUND_TILT),
-        flip: (0.5 > Math.random() ? 1 : -1) * getRandom(0.6, 1),
-        colorIndex: leaf.colorIndex,
-        baseOpacity: leaf.opacity,
-        opacity: leaf.opacity
-      });
-      if (MAX_SETTLED_LEAVES < leaves.length) {
-        leaves = leaves.slice(leaves.length - MAX_SETTLED_LEAVES);
-      }
-    };
-    const update = (newParams) => {
-      cover.update(resolveCarpetParams(newParams));
-      color = void 0 === newParams.color ? null : newParams.color;
-      opacity = resolveOpacity(newParams.opacity);
-    };
-    const melt = (deltaSeconds, isFinishing) => {
-      cover.melt(deltaSeconds, isFinishing);
-      if (cover.isEmpty()) {
-        leaves = [];
-        return;
-      }
-      if (leaves.some((leaf) => cover.getHeight(leaf.x) <= leaf.top - FADE_HEIGHT)) {
-        leaves = leaves.filter((leaf) => cover.getHeight(leaf.x) > leaf.top - FADE_HEIGHT);
-      }
-    };
-    const render = (context, layerWidth, height, palette) => {
-      for (const leaf of leaves) {
-        if (leaf.x >= layerWidth) {
-          continue;
-        }
-        const coverHeight = cover.getHeight(leaf.x);
-        const fade = Math.min(1, Math.max(0, (coverHeight - (leaf.top - FADE_HEIGHT)) / FADE_HEIGHT));
-        leaf.y = height - leaf.top - leaf.size * GROUND_SINK;
-        leaf.opacity = leaf.baseOpacity * fade;
-        drawLeaf(context, leaf, null === color ? palette[leaf.colorIndex % palette.length] : color, opacity);
-      }
-    };
-    const resize = (newWidth) => {
-      cover.resize(newWidth);
-      leaves = leaves.filter((leaf) => leaf.x < newWidth);
-    };
-    return {
-      getHeight: cover.getHeight,
-      deposit,
-      update,
-      melt,
-      render,
-      isEmpty: cover.isEmpty,
-      resize
-    };
+    return getShapePath((_a = LEAF_SHAPE_TRACERS.get(shape)) != null ? _a : OVAL_LEAF);
   };
 
   // src/leavesFall.js
@@ -1149,30 +1286,12 @@ var SeasonsFall = (() => {
     minCount: MIN_LEAVES_COUNT,
     maxCount: MAX_LEAVES_COUNT
   };
-  var leavesFallKind = {
+  var leavesFallKind = createShapeFallKind({
     id: "leaves",
     defaults: LEAF_DEFAULTS,
     density: LEAF_DENSITY,
-    /**
-     * Нарисовать все листья: каждый — сплошным силуэтом своего очертания, в повороте и с переворотом;
-     * прозрачность умножается на прозрачность слоя.
-     *
-     * @param {CanvasRenderingContext2D} context
-     * @param {import('./leaf.js').Leaf[]} leaves
-     * @param {string[]} palette
-     * @param {number} [_pixelRatio] Не используется: листья рисуются путями в CSS-пикселях.
-     * @param {number} [opacity] Прозрачность слоя (параметр opacity), множитель прозрачности листа.
-     */
-    renderParticles: (context, leaves, palette, _pixelRatio = 1, opacity = 1) => {
-      for (const leaf of leaves) {
-        drawLeaf(context, leaf, palette[leaf.colorIndex % palette.length], opacity);
-      }
-    },
-    createParticle: createLeaf,
-    moveParticle: moveLeaf,
-    /** Листья оседают ковром вдоль нижнего края экрана. */
-    createSurface: createLeafCarpet
-  };
+    shapes: LEAF_SHAPE_TRACERS
+  });
   var createLeavesFall = (params = {}, options = {}) => {
     return createFall(leavesFallKind, params, options);
   };
@@ -1357,7 +1476,7 @@ var SeasonsFall = (() => {
   // src/sprite.js
   var DEFAULT_SWAY_AMPLITUDE = [10, 40];
   var DEFAULT_SWAY_FREQUENCY = [0.5, 1.5];
-  var DEFAULT_MIN_OPACITY = 0.4;
+  var DEFAULT_MIN_OPACITY2 = 0.4;
   var DEFAULT_ROTATION_SPEED = [0, 0];
   var SPRITE_SIZES = [4, 5, 6, 7, 9, 11, 14, 17, 21, 26, 33, 41, 51, 64, 80, 100, 125, 156, 195, 244, 256];
   var resolveSpriteSize = (target) => {
@@ -1394,7 +1513,7 @@ var SeasonsFall = (() => {
     const [minSwayAmplitude, maxSwayAmplitude] = (_a = motion.swayAmplitude) != null ? _a : DEFAULT_SWAY_AMPLITUDE;
     const [minSwayFrequency, maxSwayFrequency] = (_b = motion.swayFrequency) != null ? _b : DEFAULT_SWAY_FREQUENCY;
     const [minRotationSpeed, maxRotationSpeed] = (_c = motion.rotationSpeed) != null ? _c : DEFAULT_ROTATION_SPEED;
-    const minOpacity = (_d = motion.minOpacity) != null ? _d : DEFAULT_MIN_OPACITY;
+    const minOpacity = (_d = motion.minOpacity) != null ? _d : DEFAULT_MIN_OPACITY2;
     const swayAmplitudeRange = resolveRange(minSwayAmplitude, maxSwayAmplitude);
     const swayFrequencyRange = resolveRange(minSwayFrequency, maxSwayFrequency);
     const rotationSpeedRange = resolveRange(minRotationSpeed, maxRotationSpeed);
@@ -1453,92 +1572,37 @@ var SeasonsFall = (() => {
       render: (context, layerWidth, layerHeight, palette) => surface.render(context, layerWidth, layerHeight, palette[0])
     };
   };
-  var DEFAULT_CARPET_MAX_HEIGHT = 24;
-  var DEFAULT_CARPET_MELT_RATE = 0.04;
   var CARPET_DEPOSIT_SIZE = 1.4;
-  var CARPET_FADE_HEIGHT = 2;
   var CARPET_GROUND_SINK = 0.25;
   var CARPET_MAX_TILT = 0.5;
-  var MAX_SETTLED_SPRITES = 600;
-  var resolveCarpetParams2 = (params) => {
-    var _a, _b;
-    return {
-      maxHeight: (_a = params.maxHeight) != null ? _a : DEFAULT_CARPET_MAX_HEIGHT,
-      meltRate: (_b = params.meltRate) != null ? _b : DEFAULT_CARPET_MELT_RATE
-    };
-  };
   var createSpriteCarpet = (width, params, atlas) => {
-    const cover = createSnowSurface(width, resolveCarpetParams2(params));
-    let opacity = resolveOpacity(params.opacity);
-    let settled = [];
-    const deposit = (x, particle) => {
-      cover.deposit(x, CARPET_DEPOSIT_SIZE);
-      settled.push({
-        x,
-        y: 0,
-        top: cover.getHeight(x),
+    const options = {
+      depositSize: CARPET_DEPOSIT_SIZE,
+      // Лежит набок, ворсом в любую из сторон, с небольшим наклоном - как лежащий лист
+      settle: (particle) => ({
         size: particle.radius * 2,
-        // Лежит набок, ворсом в любую из сторон, с небольшим наклоном — как лежащий лист
-        rotation: (0.5 > Math.random() ? 1 : -1) * (Math.PI / 2 + getRandom(-CARPET_MAX_TILT, CARPET_MAX_TILT)),
         colorIndex: particle.colorIndex,
         spritePick: particle.spritePick,
         baseOpacity: particle.opacity,
-        opacity: particle.opacity
-      });
-      if (MAX_SETTLED_SPRITES < settled.length) {
-        settled = settled.slice(settled.length - MAX_SETTLED_SPRITES);
-      }
-    };
-    const update = (newParams) => {
-      cover.update(resolveCarpetParams2(newParams));
-      opacity = resolveOpacity(newParams.opacity);
-    };
-    const melt = (deltaSeconds, isFinishing) => {
-      cover.melt(deltaSeconds, isFinishing);
-      if (cover.isEmpty()) {
-        settled = [];
-        return;
-      }
-      if (settled.some((sprite) => cover.getHeight(sprite.x) <= sprite.top - CARPET_FADE_HEIGHT)) {
-        settled = settled.filter((sprite) => cover.getHeight(sprite.x) > sprite.top - CARPET_FADE_HEIGHT);
-      }
-    };
-    const render = (context, layerWidth, layerHeight, palette, pixelRatio = 1) => {
-      for (const sprite of settled) {
-        if (sprite.x >= layerWidth) {
-          continue;
-        }
-        const coverHeight = cover.getHeight(sprite.x);
-        const fade = Math.min(1, Math.max(0, (coverHeight - (sprite.top - CARPET_FADE_HEIGHT)) / CARPET_FADE_HEIGHT));
-        const sprites = atlas.resolve(palette[sprite.colorIndex % palette.length], sprite.size * pixelRatio, pixelRatio);
+        groundSink: CARPET_GROUND_SINK,
+        rotation: (0.5 > Math.random() ? 1 : -1) * (Math.PI / 2 + getRandom(-CARPET_MAX_TILT, CARPET_MAX_TILT))
+      }),
+      // Цвет ковра задать нельзя: частицы рисуются своими картинками, они не перекрашиваются
+      draw: (context, record, paint) => {
+        const sprites = atlas.resolve(paint.palette[record.colorIndex % paint.palette.length], record.size * paint.pixelRatio, paint.pixelRatio);
         if (0 === sprites.length) {
-          continue;
+          return;
         }
-        const index = Math.max(0, Math.min(sprites.length - 1, Math.floor(sprite.spritePick * sprites.length)));
-        sprite.y = layerHeight - sprite.top - sprite.size * CARPET_GROUND_SINK;
-        sprite.opacity = sprite.baseOpacity * fade;
-        context.globalAlpha = sprite.opacity * opacity;
+        const index = Math.max(0, Math.min(sprites.length - 1, Math.floor(record.spritePick * sprites.length)));
         context.save();
-        context.translate(sprite.x, sprite.y);
-        context.rotate(sprite.rotation);
-        context.drawImage(sprites[index], -sprite.size / 2, -sprite.size / 2, sprite.size, sprite.size);
+        context.globalAlpha = record.opacity * paint.opacity;
+        context.translate(record.x, record.y);
+        context.rotate(record.rotation);
+        context.drawImage(sprites[index], -record.size / 2, -record.size / 2, record.size, record.size);
         context.restore();
       }
-      context.globalAlpha = 1;
     };
-    const resize = (newWidth) => {
-      cover.resize(newWidth);
-      settled = settled.filter((sprite) => sprite.x < newWidth);
-    };
-    return {
-      getHeight: cover.getHeight,
-      deposit,
-      update,
-      melt,
-      render,
-      isEmpty: cover.isEmpty,
-      resize
-    };
+    return createCarpet(width, params, options);
   };
   var createSpriteFallKind = ({ id, defaults, density, sprites, motion = {}, surface = "carpet" }) => {
     const atlas = createSpriteAtlas(sprites);
@@ -1582,6 +1646,143 @@ var SeasonsFall = (() => {
   var createFluffFall = (params = {}, options = {}) => {
     return createFall(fluffFallKind, params, options);
   };
+
+  // src/sakura.js
+  var SAKURA_COLORS = ["#f8c8d4", "#f6a6b8", "#ef829c", "#d95f7a"];
+  var SAKURA_SHAPES = ["petal-1", "petal-2", "petal-3", "petal-4", "petal-5", "petal-6", "petal-7", "petal-8"];
+  var DEFAULT_MIN_SIZE4 = 10;
+  var DEFAULT_MAX_SIZE4 = 24;
+  var DEFAULT_MIN_SPEED4 = 25;
+  var DEFAULT_MAX_SPEED4 = 55;
+  var DEFAULT_WIND4 = 30;
+  var SAKURA_DEFAULTS = {
+    minSize: DEFAULT_MIN_SIZE4,
+    maxSize: DEFAULT_MAX_SIZE4,
+    minSpeed: DEFAULT_MIN_SPEED4,
+    maxSpeed: DEFAULT_MAX_SPEED4,
+    wind: DEFAULT_WIND4,
+    color: SAKURA_COLORS,
+    zIndex: DEFAULT_Z_INDEX
+  };
+  var PETAL_SCALE = 0.85;
+  var tracePetal = (sink, outline) => {
+    sink.beginPath();
+    sink.moveTo(0, outline[outline.length - 1][5]);
+    for (const segment of outline) {
+      sink.bezierCurveTo(...segment);
+    }
+    sink.closePath();
+  };
+  var createPetalTracer = (outline) => ({ trace: (sink) => tracePetal(sink, outline), scale: PETAL_SCALE });
+  var PETAL_1_OUTLINE = [
+    [-0.11, 0.37, -0.37, 0.1, -0.4, -0.17],
+    [-0.43, -0.4, -0.29, -0.55, -0.11, -0.51],
+    [-0.05, -0.5, -0.02, -0.45, 0, -0.4],
+    [0.03, -0.46, 0.08, -0.51, 0.16, -0.51],
+    [0.35, -0.51, 0.46, -0.34, 0.39, -0.11],
+    [0.32, 0.15, 0.12, 0.38, 0, 0.49]
+  ];
+  var PETAL_2_OUTLINE = [
+    [-0.16, 0.35, -0.34, 0.14, -0.37, -0.12],
+    [-0.4, -0.35, -0.26, -0.53, -0.08, -0.5],
+    [-0.03, -0.49, -0.01, -0.44, 0, -0.38],
+    [0.03, -0.46, 0.1, -0.51, 0.18, -0.49],
+    [0.38, -0.45, 0.44, -0.25, 0.34, -0.01],
+    [0.25, 0.21, 0.11, 0.4, 0, 0.51]
+  ];
+  var PETAL_3_OUTLINE = [
+    [-0.21, 0.38, -0.41, 0.18, -0.42, -0.06],
+    [-0.43, -0.27, -0.29, -0.42, -0.12, -0.41],
+    [-0.06, -0.41, -0.02, -0.37, 0, -0.31],
+    [0.03, -0.38, 0.09, -0.43, 0.18, -0.42],
+    [0.38, -0.41, 0.48, -0.23, 0.41, -0.01],
+    [0.34, 0.21, 0.16, 0.4, 0, 0.49]
+  ];
+  var PETAL_4_OUTLINE = [
+    [-0.15, 0.38, -0.38, 0.17, -0.4, -0.09],
+    [-0.42, -0.32, -0.28, -0.49, -0.1, -0.48],
+    [-0.04, -0.48, -0.01, -0.43, 0, -0.36],
+    [0.04, -0.44, 0.1, -0.49, 0.18, -0.47],
+    [0.36, -0.44, 0.44, -0.25, 0.36, -0.02],
+    [0.28, 0.22, 0.12, 0.4, 0, 0.51]
+  ];
+  var PETAL_5_OUTLINE = [
+    [-0.16, 0.38, -0.38, 0.15, -0.39, -0.1],
+    [-0.4, -0.31, -0.27, -0.46, -0.1, -0.46],
+    [-0.04, -0.46, -0.01, -0.41, 0, -0.35],
+    [0.03, -0.42, 0.09, -0.46, 0.16, -0.46],
+    [0.34, -0.46, 0.44, -0.3, 0.39, -0.08],
+    [0.34, 0.16, 0.15, 0.38, 0, 0.5]
+  ];
+  var PETAL_6_OUTLINE = [
+    [-0.19, 0.36, -0.4, 0.14, -0.41, -0.11],
+    [-0.42, -0.33, -0.27, -0.5, -0.09, -0.47],
+    [-0.03, -0.46, -0.01, -0.41, 0, -0.34],
+    [0.04, -0.44, 0.11, -0.48, 0.19, -0.45],
+    [0.38, -0.39, 0.44, -0.2, 0.34, 0.03],
+    [0.25, 0.24, 0.12, 0.4, 0, 0.49]
+  ];
+  var PETAL_7_OUTLINE = [
+    [-0.13, 0.37, -0.33, 0.19, -0.37, -0.05],
+    [-0.41, -0.27, -0.3, -0.45, -0.12, -0.46],
+    [-0.05, -0.46, -0.01, -0.41, 0, -0.34],
+    [0.04, -0.42, 0.1, -0.46, 0.18, -0.45],
+    [0.37, -0.43, 0.46, -0.24, 0.37, 0.01],
+    [0.29, 0.23, 0.13, 0.41, 0, 0.51]
+  ];
+  var PETAL_8_OUTLINE = [
+    [-0.15, 0.38, -0.36, 0.19, -0.4, -0.05],
+    [-0.44, -0.26, -0.31, -0.43, -0.14, -0.43],
+    [-0.06, -0.43, -0.02, -0.38, 0, -0.31],
+    [0.04, -0.39, 0.1, -0.43, 0.18, -0.42],
+    [0.36, -0.39, 0.45, -0.2, 0.37, 0.02],
+    [0.29, 0.24, 0.13, 0.4, 0, 0.49]
+  ];
+  var PETAL_1_TRACER = createPetalTracer(PETAL_1_OUTLINE);
+  var SAKURA_SHAPE_TRACERS = /* @__PURE__ */ new Map([
+    ["petal-1", PETAL_1_TRACER],
+    ["petal-2", createPetalTracer(PETAL_2_OUTLINE)],
+    ["petal-3", createPetalTracer(PETAL_3_OUTLINE)],
+    ["petal-4", createPetalTracer(PETAL_4_OUTLINE)],
+    ["petal-5", createPetalTracer(PETAL_5_OUTLINE)],
+    ["petal-6", createPetalTracer(PETAL_6_OUTLINE)],
+    ["petal-7", createPetalTracer(PETAL_7_OUTLINE)],
+    ["petal-8", createPetalTracer(PETAL_8_OUTLINE)]
+  ]);
+  var getSakuraShapePath = (shape) => {
+    var _a;
+    return getShapePath((_a = SAKURA_SHAPE_TRACERS.get(shape)) != null ? _a : PETAL_1_TRACER);
+  };
+
+  // src/sakuraFall.js
+  var SAKURA_AREA = 22e3;
+  var MIN_SAKURA_COUNT = 15;
+  var MAX_SAKURA_COUNT = 100;
+  var SAKURA_DENSITY = {
+    particleArea: SAKURA_AREA,
+    minCount: MIN_SAKURA_COUNT,
+    maxCount: MAX_SAKURA_COUNT
+  };
+  var SAKURA_MOTION = {
+    swayAmplitude: [30, 80],
+    swayFrequency: [0.5, 1.3],
+    rotationSpeed: [0.4, 2.2],
+    flipFrequency: [1.2, 3.2],
+    minOpacity: 0.75
+  };
+  var sakuraFallKind = createShapeFallKind({
+    id: "sakura",
+    defaults: SAKURA_DEFAULTS,
+    density: SAKURA_DENSITY,
+    shapes: SAKURA_SHAPE_TRACERS,
+    motion: SAKURA_MOTION
+  });
+  var createSakuraFall = (params = {}, options = {}) => {
+    return createFall(sakuraFallKind, params, options);
+  };
+
+  // src/leafCarpet.js
+  var createLeafCarpet = (width, params = {}) => createShapeCarpet(width, params, LEAF_SHAPE_TRACERS);
 
   // src/createTimedFall.js
   var DEFAULT_DURATION_SECONDS = 10;

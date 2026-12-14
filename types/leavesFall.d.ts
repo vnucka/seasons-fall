@@ -6,6 +6,7 @@
  */
 /**
  * Вид осадков «листья»: осенние листья осенней палитры — округлые, кленовые, дубовые и берёзовые, при settle ложатся ковром.
+ * Собран на ядре «падения силуэтов»; движение — значения по умолчанию ядра, они и есть нынешние листовые.
  *
  * @type {import('./createFall.js').FallKind<import('./leaf.js').Leaf>}
  */
@@ -18,7 +19,4 @@ export type LeafParams = import("./leaf.js").LeafParams;
 export type LeavesFall = Omit<import("./createFall.js").Fall, "update"> & {
     update: (params: LeafParams) => void;
 };
-import { getLeafShapePath } from './leaf.js';
-import { LEAF_COLORS } from './leaf.js';
-import { LEAF_SHAPES } from './leaf.js';
-export { getLeafShapePath, LEAF_COLORS, LEAF_SHAPES };
+export { getLeafShapePath, LEAF_COLORS, LEAF_SHAPES } from "./leaf.js";

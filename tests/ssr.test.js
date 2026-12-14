@@ -1,7 +1,7 @@
 // @vitest-environment node
 import {createRequire} from 'node:module';
 import {describe, expect, test, vi} from 'vitest';
-import {createFall, createFluffFall, createLeavesFall, createRandomWind, createSnowFall, createSpriteFallKind, createTimedFall, fluffFallKind, getFluffShape, leavesFallKind, MAX_COUNT, skipUndefinedParams, snowFallKind} from '../src/index.js';
+import {createFall, createFluffFall, createLeavesFall, createRandomWind, createSakuraFall, createSnowFall, createSpriteFallKind, createTimedFall, fluffFallKind, getFluffShape, leavesFallKind, MAX_COUNT, sakuraFallKind, skipUndefinedParams, snowFallKind} from '../src/index.js';
 import {createFluffSprites} from '../src/fluff.js';
 import {createLeafCarpet} from '../src/leafCarpet.js';
 import {createSnowSurface} from '../src/snowSurface.js';
@@ -14,6 +14,7 @@ describe('In an environment without a document (server, SSR)', () => {
 		expect(typeof createSnowFall).toBe('function');
 		expect(typeof createLeavesFall).toBe('function');
 		expect(typeof createFluffFall).toBe('function');
+		expect(typeof createSakuraFall).toBe('function');
 		expect(typeof createSpriteFallKind).toBe('function');
 		expect(typeof createSnowSurface).toBe('function');
 		expect(typeof createLeafCarpet).toBe('function');
@@ -24,20 +25,24 @@ describe('In an environment without a document (server, SSR)', () => {
 		expect(snowFallKind.id).toBe('snow');
 		expect(leavesFallKind.id).toBe('leaves');
 		expect(fluffFallKind.id).toBe('fluff');
+		expect(sakuraFallKind.id).toBe('sakura');
 	});
 
 	test('Calling start() is safe: the layer is simply not created', () => {
 		const snow   = createSnowFall({count: 10, settle: true});
 		const leaves = createLeavesFall({count: 10, settle: true});
 		const fluff  = createFluffFall({count: 10, settle: true});
+		const sakura = createSakuraFall({count: 10, settle: true});
 
 		snow.start();
 		leaves.start();
 		fluff.start();
+		sakura.start();
 
 		expect(snow.isActive()).toBe(false);
 		expect(leaves.isActive()).toBe(false);
 		expect(fluff.isActive()).toBe(false);
+		expect(sakura.isActive()).toBe(false);
 
 		expect(() => {
 			snow.update({wind: 5});
@@ -47,6 +52,7 @@ describe('In an environment without a document (server, SSR)', () => {
 			snow.stop();
 			leaves.stop();
 			fluff.stop();
+			sakura.stop();
 		}).not.toThrow();
 	});
 

@@ -1,6 +1,6 @@
 import {createFall} from './createFall.js';
-import {createLeaf, drawLeaf, getLeafShapePath, LEAF_COLORS, LEAF_DEFAULTS, LEAF_SHAPES, moveLeaf} from './leaf.js';
-import {createLeafCarpet} from './leafCarpet.js';
+import {LEAF_DEFAULTS, LEAF_SHAPE_TRACERS} from './leaf.js';
+import {createShapeFallKind} from './shape.js';
 
 /** Площадь экрана, приходящаяся на один лист, px²: листопад гораздо реже снегопада. */
 const LEAF_AREA = 30000;
@@ -32,44 +32,24 @@ const LEAF_DENSITY = {
 
 /**
  * Вид осадков «листья»: осенние листья осенней палитры — округлые, кленовые, дубовые и берёзовые, при settle ложатся ковром.
+ * Собран на ядре «падения силуэтов»; движение — значения по умолчанию ядра, они и есть нынешние листовые.
  *
  * @type {import('./createFall.js').FallKind<import('./leaf.js').Leaf>}
  */
-export const leavesFallKind = {
+export const leavesFallKind = createShapeFallKind({
 	id:       'leaves',
 	defaults: LEAF_DEFAULTS,
 	density:  LEAF_DENSITY,
+	shapes:   LEAF_SHAPE_TRACERS,
+});
 
-	/**
-	 * Нарисовать все листья: каждый — сплошным силуэтом своего очертания, в повороте и с переворотом;
-	 * прозрачность умножается на прозрачность слоя.
-	 *
-	 * @param {CanvasRenderingContext2D} context
-	 * @param {import('./leaf.js').Leaf[]} leaves
-	 * @param {string[]} palette
-	 * @param {number} [_pixelRatio] Не используется: листья рисуются путями в CSS-пикселях.
-	 * @param {number} [opacity] Прозрачность слоя (параметр opacity), множитель прозрачности листа.
-	 */
-	renderParticles: (context, leaves, palette, _pixelRatio = 1, opacity = 1) => {
-		for (const leaf of leaves) {
-			drawLeaf(context, leaf, palette[leaf.colorIndex % palette.length], opacity);
-		}
-	},
-
-	createParticle: createLeaf,
-	moveParticle:   moveLeaf,
-
-	/** Листья оседают ковром вдоль нижнего края экрана. */
-	createSurface: createLeafCarpet,
-};
-
-export {getLeafShapePath, LEAF_COLORS, LEAF_SHAPES};
+export {getLeafShapePath, LEAF_COLORS, LEAF_SHAPES} from './leaf.js';
 
 /**
  * Создать контроллер листопада: осенние листья на canvas-слое поверх всей страницы.
  * Листья всегда начинаются сверху и плавно заполняют экран: падают, раскачиваются, крутятся и переворачиваются.
  * По умолчанию падают все четыре силуэта поровну — округлый, клён, дуб и берёза; набор силуэтов задаёт параметр shapes.
- * С параметром settle листья ложатся внизу экрана ковром — он растёт от посадок и медленно тает.
+ * С параметром settle листья ложатся внизу экрана ковром - он растёт от посадок «горками» и тает, как снежный покров.
  * Не зависит от фреймворка: годится для любого приложения.
  * На сервере (без document) start() ничего не делает — безопасно для SSR.
  *
