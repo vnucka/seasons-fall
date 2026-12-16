@@ -1,4 +1,4 @@
-import {resolveOpacity} from './particle.js';
+import {getRandom, resolveDepositScale, resolveOpacity} from './particle.js';
 import {createSnowSurface} from './snowSurface.js';
 
 /** @template T @typedef {import('./particle.js').FallSurface<T>} FallSurface */
@@ -17,12 +17,41 @@ import {createSnowSurface} from './snowSurface.js';
  */
 
 /**
+ * Посадочная поза частицы (CarpetOptions.settle.from): значения полей покоя в момент касания. Ковёр забирает её
+ * в transition и довозит запись до покоя - свежесевшая не «щёлкает» в случайную позу. В записи не остаётся.
+ *
+ * @typedef {Object.<string, number>} ArrivalPose
+ */
+
+/**
+ * Скорости изменения полей посадочной позы (CarpetOptions.settle.fromSpeed), единиц поля в секунду: доезд стартует
+ * с ними, чтобы вращение листа не ускорялось и не тормозило рывком в момент касания, а плавно гасло к позе покоя.
+ * У поля без скорости - 0.
+ *
+ * @typedef {Object.<string, number>} ArrivalSpeed
+ */
+
+/**
+ * Доезд свежесевшей частицы: поля записи интерполируются из посадочной позы в позу покоя.
+ *
+ * @typedef {Object} ArrivalTransition
+ * @property {ArrivalPose} from Значения полей в момент касания.
+ * @property {ArrivalSpeed} speed Скорости полей в момент касания.
+ * @property {Object.<string, number>} to Значения полей покоя (снимаются с записи при посадке).
+ * @property {number} left Секунды до конца доезда.
+ */
+
+/**
  * Положение осевшей частицы в ковре - то, что ковёр считает сам.
  *
  * @typedef {Object} CarpetPosition
  * @property {number} x Позиция по горизонтали, px.
  * @property {number} y Позиция по вертикали, px: пересчитывается при отрисовке под текущую высоту слоя.
  * @property {number} top Высота над землёй, px: тонет вместе с ковром, под землёй - исчезает.
+ * @property {number} fadeHeight Зона таяния у земли для этой частицы, px: не больше её пути до земли, иначе свежеосевшая
+ * на тонкий ковёр (крыша settleOn) частица была бы полупрозрачной в момент посадки, а не при погружении.
+ * @property {ArrivalTransition|null} transition Доезд после посадки: пока идёт, поза частицы доходит из посадочной
+ * в позу покоя; null - частица легла.
  * @property {number} opacity Текущая прозрачность: baseOpacity, умноженная на таяние у земли.
  */
 
@@ -50,7 +79,8 @@ import {createSnowSurface} from './snowSurface.js';
  * @template [Fields=Object] Поля вида (см. CarpetRecord).
  * @typedef {Object} CarpetOptions
  * @property {number} depositSize Какой «радиус» покрова оставляет частица, px: наращивает ковёр в своей колонке примерно на 2 px.
- * @property {(particle: T) => CarpetFields & Fields} settle Поля осевшей частицы: обязательные (см. CarpetFields) и свои - силуэт или картинку.
+ * @property {(particle: T) => CarpetFields & Fields & {from?: ArrivalPose, fromSpeed?: ArrivalSpeed}} settle Поля осевшей частицы:
+ * обязательные (см. CarpetFields) и свои - силуэт или картинку; from - посадочная поза для доезда, fromSpeed - её скорости.
  * @property {(context: CanvasRenderingContext2D, record: CarpetRecord<Fields>, paint: CarpetPaint) => void} draw Нарисовать лежащую
  * частицу в точке (record.x, record.y) с прозрачностью record.opacity × paint.opacity; контекст ковёр не настраивает.
  */
@@ -68,25 +98,126 @@ const DEFAULT_MELT_RATE = 0.04;
  */
 const CARPET_MELT_BALANCE = 1.1;
 
-/** На сколько пикселей частице осталось утонуть, чтобы исчезнуть: последние пиксели над землёй она тает. */
+/**
+ * Баланс таяния ковра на крыше settleOn (FallSurface.roofMeltBalance). Намного мягче и земляного, и крышевого
+ * снежного (1.2): частицы ковра крупные и прилетают на узкую крышу редко, таяние «по приходу» с балансом больше
+ * единицы топит каждую частицу сразу, как она села, - крыша не набирается даже до ровного покрова. С балансом
+ * меньше единицы приход всегда быстрее таяния: крыша копится до своей высоты, а уходит потом - по минимальной
+ * скорости и при завершении осадков.
+ */
+const ROOF_MELT_BALANCE = 0.5;
+
+/** На сколько пикселей частице осталось утонуть, чтобы исчезнуть: последние пиксели над землёй она тает.
+ * Для частицы, севшей на более тонкий слой, зона меньше (CarpetRecord.fadeHeight) - она не больше её пути до земли. */
 const FADE_HEIGHT = 2;
+
+/** Секунды доезда после посадки: поза свежесевшей частицы доходит из посадочной в позу покоя - лист доваливается на бок, а не «щёлкает» в неё. */
+const ARRIVAL_SECONDS = 0.3;
+
+/** Утопленность частицы в момент касания, в долях размера: центр - в радиусе над поверхностью ковра, радиус - половина размера. */
+export const TOUCH_SINK = 0.5;
+
+/**
+ * Угол покоя, ближайший к посадочному: лежащая частица горизонтальна (± maxTilt), а переворот на 180° для неё
+ * бесплатен - тот же силуэт вершиной в другую сторону. Доезд до ближайшей из таких поз короче четверти оборота.
+ *
+ * @param {number} rotation Посадочный угол, rad.
+ * @param {number} maxTilt Разброс угла лежащей частицы вокруг горизонтали, rad.
+ *
+ * @returns {number} Угол покоя, rad.
+ */
+export const resolveLyingRotation = (rotation, maxTilt) => {
+	const lying = ((Math.PI / 2) + getRandom((-maxTilt), maxTilt));
+
+	return (lying + (Math.round(((rotation - lying) / Math.PI)) * Math.PI));
+};
 
 /** Сколько осевших частиц помним. Страховка на случай явного meltRate около нуля, когда ковёр не тает сам:
  * лишние не выбрасываются, а уплотняют самую толстую колонку. */
 const MAX_SETTLED = 1000;
 
 /**
- * Дополнить настройки оседания ковра по умолчанию: толщина и скорость таяния (null - по приходу частиц).
+ * Дополнить настройки оседания ковра по умолчанию: толщина, скорость таяния (null - по приходу частиц) и масштаб вклада.
  *
  * @param {SettleParams} params
  *
- * @returns {{maxHeight: number, meltRate: number|null}}
+ * @returns {{maxHeight: number, meltRate: number|null, depositScale: number}}
  */
 const resolveCarpetParams = (params) => {
 	return {
-		maxHeight: Math.max(0, (params.maxHeight ?? DEFAULT_MAX_HEIGHT)),
-		meltRate:  (undefined === params.meltRate || null === params.meltRate ? null : Math.max(0, params.meltRate)),
+		maxHeight:    Math.max(0, (params.maxHeight ?? DEFAULT_MAX_HEIGHT)),
+		meltRate:     (undefined === params.meltRate || null === params.meltRate ? null : Math.max(0, params.meltRate)),
+		depositScale: resolveDepositScale(params.depositScale),
 	};
+};
+
+/**
+ * Начать доезд: снять позу покоя с полей записи и запомнить посадочную - доезд доведёт поля из одной до другой.
+ * Едут только поля, которые есть и там, и там числом: иначе интерполяция дала бы NaN и частица исчезла бы.
+ *
+ * @param {Object.<string, number>} fields Поля покоя (поза, куда едем).
+ * @param {ArrivalPose} from Посадочная поза.
+ * @param {ArrivalSpeed|undefined} speed Скорости полей посадочной позы.
+ *
+ * @returns {ArrivalTransition|null} null - ехать нечего.
+ */
+const createArrival = (fields, from, speed) => {
+	/** @type {Object.<string, number>} */
+	const to    = {};
+	/** @type {ArrivalSpeed} */
+	const rates = {};
+
+	for (const field in from) {
+		if (Number.isFinite(from[field]) && Number.isFinite(fields[field])) {
+			to[field]    = fields[field];
+			rates[field] = (speed?.[field] ?? 0);
+		}
+	}
+
+	return (0 === Object.keys(to).length ? null : {from, speed: rates, to, left: ARRIVAL_SECONDS});
+};
+
+/**
+ * Довести позы свежесевших. Кубическая Эрмита: в момент касания поле движется со своей посадочной скоростью
+ * (вращение листа не ускоряется и не тормозит рывком), к позе покоя плавно гаснет; при большой скорости лист
+ * по инерции проезжает позу покоя и возвращается в неё.
+ *
+ * @param {CarpetRecord<Object>[]} settled
+ * @param {number} deltaSeconds
+ */
+const animateArrivals = (settled, deltaSeconds) => {
+	for (const record of settled) {
+		const transition = record.transition;
+
+		if (null === transition) {
+			continue;
+		}
+
+		transition.left = Math.max(0, (transition.left - deltaSeconds));
+
+		/** @type {Object.<string, number>} */
+		const pose = /** @type {Object.<string, number>} */ (/** @type {unknown} */ (record));
+
+		// Доехал - поля покоя точно, без остатка от интерполяции
+		if (0 === transition.left) {
+			Object.assign(pose, transition.to);
+			record.transition = null;
+
+			continue;
+		}
+
+		// Базис Эрмиты от пройденной доли доезда: вес посадочной позы, вес её скорости (с множителем длительности),
+		// вес позы покоя
+		const {from, speed, to} = transition;
+		const p                 = (1 - (transition.left / ARRIVAL_SECONDS));
+		const hFrom             = (((2 * p) - 3) * (p * p) + 1);
+		const hSpeed            = (((p - 2) * p + 1) * p);
+		const hTo               = ((3 - (2 * p)) * (p * p));
+
+		for (const field in to) {
+			pose[field] = ((hFrom * from[field]) + (hSpeed * ARRIVAL_SECONDS * speed[field]) + (hTo * to[field]));
+		}
+	}
 };
 
 /**
@@ -112,8 +243,8 @@ const resolveCarpetParams = (params) => {
 export const createCarpet = (width, params, options) => {
 	const {depositSize, settle, draw} = options;
 
-	/** Настройки оседания: толщина и скорость таяния. */
-	let {maxHeight, meltRate} = resolveCarpetParams(params);
+	/** Настройки оседания: толщина, скорость таяния и масштаб вклада. */
+	let {maxHeight, meltRate, depositScale} = resolveCarpetParams(params);
 
 	/** Цвет ковра; null - каждая частица своим цветом палитры. */
 	let color = (undefined === params.color ? null : params.color);
@@ -210,17 +341,43 @@ export const createCarpet = (width, params, options) => {
 			return;
 		}
 
-		const before = cover.getHeight(x);
+		// Вклад вида в масштабе настроек: у крыш (settleOn) мельче, чтобы тонкий ковёр не «кипел» бугорками
+		const before       = cover.getHeight(x);
+		const contribution = (depositSize * depositScale);
 
-		cover.deposit(x, depositSize);
+		cover.deposit(x, contribution);
 
 		const top = cover.getHeight(x);
 
-		compact(columnOf(x), (depositSize - (top - before)));
+		compact(columnOf(x), (contribution - (top - before)));
 
-		const fields = settle(particle);
+		const {from, fromSpeed, ...fields} = settle(particle);
 
-		settled.push({x, y: 0, top, opacity: fields.baseOpacity, ...fields});
+		// Зона таяния у земли не больше пути частицы до земли: свежеосевшая на тонкий ковёр (крыши settleOn)
+		// должна быть непрозрачной и таять при погружении, а не в момент посадки
+		const transition = (undefined === from ? null : createArrival(/** @type {Object.<string, number>} */ (/** @type {unknown} */ (fields)), from, fromSpeed));
+
+		const record = {
+			x,
+			y: 0,
+			top,
+			fadeHeight: Math.min(FADE_HEIGHT, top),
+			opacity: fields.baseOpacity,
+			transition,
+			...fields,
+		};
+
+		// Первый кадр после посадки - поза касания, дальше доезд доведёт её до покоя
+		if (null !== transition) {
+			/** @type {Object.<string, number>} */
+			const pose = /** @type {Object.<string, number>} */ (/** @type {unknown} */ (record));
+
+			for (const field in transition.to) {
+				pose[field] = transition.from[field];
+			}
+		}
+
+		settled.push(/** @type {CarpetRecord<Fields>} */ (/** @type {unknown} */ (record)));
 
 		if (MAX_SETTLED < settled.length) {
 			compactThickest();
@@ -233,7 +390,7 @@ export const createCarpet = (width, params, options) => {
 	 * @param {SettleParams} newParams
 	 */
 	const update = (newParams) => {
-		({maxHeight, meltRate} = resolveCarpetParams(newParams));
+		({maxHeight, meltRate, depositScale} = resolveCarpetParams(newParams));
 
 		cover.update({maxHeight, meltRate: (null === meltRate ? undefined : meltRate)});
 
@@ -243,15 +400,22 @@ export const createCarpet = (width, params, options) => {
 
 	/**
 	 * Растаять за прошедшее время: ковёр и осевшие опускаются на одну величину, ушедшие под землю исчезают.
-	 * Без явной скорости таем по приходу частиц - как снежный покров, но мягче (CARPET_MELT_BALANCE) и не медленнее DEFAULT_MELT_RATE.
+	 * Без явной скорости таем по приходу частиц - как снежный покров, но мягче (CARPET_MELT_BALANCE, или тот баланс,
+	 * что просит слой: крыши settleOn тают мягче земляного снега) и не медленнее DEFAULT_MELT_RATE.
 	 *
 	 * @param {number} deltaSeconds
 	 * @param {boolean} isFinishing
+	 * @param {number} [balance] Во сколько раз автоматическое таяние сильнее прихода частиц.
 	 *
 	 * @returns {number} На сколько пикселей опустился ковёр.
 	 */
-	const melt = (deltaSeconds, isFinishing) => {
-		let amount = cover.melt(deltaSeconds, isFinishing, CARPET_MELT_BALANCE);
+	const melt = (deltaSeconds, isFinishing, balance = CARPET_MELT_BALANCE) => {
+		// Доезд свежесевших идёт своим ходом, даже когда таяния в этом кадре нет
+		if (0 < settled.length) {
+			animateArrivals(settled, deltaSeconds);
+		}
+
+		let amount = cover.melt(deltaSeconds, isFinishing, balance);
 
 		if (null === meltRate) {
 			const minimum = (DEFAULT_MELT_RATE * deltaSeconds);
@@ -287,7 +451,7 @@ export const createCarpet = (width, params, options) => {
 	};
 
 	/**
-	 * Нарисовать лежащие частицы: каждая тонет вместе с ковром и тает в последних FADE_HEIGHT над землёй.
+	 * Нарисовать лежащие частицы: каждая тонет вместе с ковром и тает в своей зоне у земли (fadeHeight).
 	 * Частицы за правым краем слоя не видны - пропускаем.
 	 *
 	 * @param {CanvasRenderingContext2D} context
@@ -306,7 +470,7 @@ export const createCarpet = (width, params, options) => {
 			}
 
 			record.y       = (layerHeight - record.top - (record.size * record.groundSink));
-			record.opacity = (record.baseOpacity * Math.min(1, Math.max(0, (record.top / FADE_HEIGHT))));
+			record.opacity = (record.baseOpacity * Math.min(1, Math.max(0, (record.top / (record.fadeHeight || FADE_HEIGHT)))));
 			draw(context, record, paint);
 		}
 	};
@@ -321,13 +485,39 @@ export const createCarpet = (width, params, options) => {
 		settled = settled.filter((record) => (record.x < newWidth));
 	};
 
+	/**
+	 * Отдать осевшие частицы патчами и очиститься: по одному патчу на запись, поле в поле - только ковёр знает
+	 * свои поля (силуэт, картинку, поворот несёт как есть). Рельеф ковра тоже очищается, но его патчи
+	 * выбрасываются: рельеф не виден, видны частицы над ним. Локальные координаты: y от верха платформы
+	 * (низ - начало ковра) вверх - отрицательный. Недоезд (transition) - внутреннее ковра, в частицу не уходит:
+	 * стрях летит с той позы, в которой запись была нарисована.
+	 *
+	 * @returns {import('./particle.js').ShakeOffParticle[]}
+	 */
+	const shakeOff = () => {
+		const patches = settled.map(({transition, ...record}) => ({
+			...record,
+			y:       (-record.top),
+			radius:  (record.size / 2),
+			opacity: record.baseOpacity,
+		}));
+
+		cover.shakeOff();
+		settled = [];
+
+		return patches;
+	};
+
 	return {
 		getHeight: cover.getHeight,
 		deposit,
 		update,
 		melt,
+		// Крыше трекер передаст не свой, а этот баланс: иначе крупные редкие частицы топит сразу после посадки
+		roofMeltBalance: ROOF_MELT_BALANCE,
 		render,
 		isEmpty:   cover.isEmpty,
 		resize,
+		shakeOff,
 	};
 };

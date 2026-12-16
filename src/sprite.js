@@ -1,5 +1,5 @@
 import {getRandom, moveFallingParticle, pickColorIndex, resolveColorPalette, resolveRange} from './particle.js';
-import {createCarpet} from './carpet.js';
+import {createCarpet, resolveLyingRotation, TOUCH_SINK} from './carpet.js';
 import {createSnowSurface} from './snowSurface.js';
 
 /** @typedef {import('./particle.js').KindDefaults} KindDefaults */
@@ -249,13 +249,14 @@ const createSpriteParticleFactory = ({defaults, motion}) => {
  * @param {number} height
  * @param {boolean} [isSpawning] Появляются ли новые частицы.
  * @param {FallSurface<SpriteParticle>|null} [surface] Покров, на который оседает частица; null — улетает за край экрана.
+ * @param {import('./particle.js').Platform<SpriteParticle>[]} [platforms] Спокойные платформы кадра (settleOn).
  *
  * @returns {boolean} Осталась ли частица в потоке: false — улетела за нижнюю границу и не будет перерождена.
  */
-export const moveSpriteParticle = (particle, deltaSeconds, wind, width, height, isSpawning = true, surface = null) => {
+export const moveSpriteParticle = (particle, deltaSeconds, wind, width, height, isSpawning = true, surface = null, platforms = []) => {
 	particle.rotation = (particle.rotation + (particle.rotationSpeed * deltaSeconds));
 
-	return moveFallingParticle(particle, deltaSeconds, wind, width, height, isSpawning, surface);
+	return moveFallingParticle(particle, deltaSeconds, wind, width, height, isSpawning, surface, platforms);
 };
 
 /**
@@ -344,14 +345,19 @@ export const createSpriteCarpet = (width, params, atlas) => {
 	/** @type {import('./carpet.js').CarpetOptions<SpriteParticle, {spritePick: number}>} */
 	const options = {
 		depositSize: CARPET_DEPOSIT_SIZE,
-		// Лежит набок, ворсом в любую из сторон, с небольшим наклоном - как лежащий лист
+		// Лежит горизонтально, с небольшим наклоном в любую сторону - как лежащий лист; вершиной влево или вправо -
+		// как ближе к посадочной позе, чтобы доваливаться меньше чем на четверть оборота. Поза покоя продолжает
+		// посадочную: картинка не «щёлкает» в случайную, а мягко доваливается за доезд (createCarpet transition)
 		settle: (particle) => ({
 			size:        (particle.radius * 2),
 			colorIndex:  particle.colorIndex,
 			spritePick:  particle.spritePick,
 			baseOpacity: particle.opacity,
 			groundSink:  CARPET_GROUND_SINK,
-			rotation:    ((0.5 > Math.random() ? 1 : -1) * ((Math.PI / 2) + getRandom(-CARPET_MAX_TILT, CARPET_MAX_TILT))),
+			rotation:    resolveLyingRotation(particle.rotation, CARPET_MAX_TILT),
+			// Касание: центр в радиусе над ковром; вращение в касании - как у падающей частицы, доезд гасит его плавно
+			from:        {rotation: particle.rotation, groundSink: TOUCH_SINK},
+			fromSpeed:   {rotation: particle.rotationSpeed},
 		}),
 		// Цвет ковра задать нельзя: частицы рисуются своими картинками, они не перекрашиваются
 		draw: (context, record, paint) => {

@@ -13,11 +13,17 @@ export function resolveSpeedMultiplier(multiplier: number | undefined): number;
 export function resolvePixelRatio(pixelRatio: number | undefined): number;
 export function resolveFps(fps: number | undefined): number;
 export function resolveOpacity(opacity: number | undefined): number;
+export function resolveDepositScale(scale: number | undefined): number;
 export function skipUndefinedParams(params: FallParams): FallParams;
 export function resolveCount(count: number | undefined, width: number, height: number, density: FallDensity): number;
 export function resolveColorPalette(color: string | string[] | undefined, defaultColor: string | string[]): string[];
 export function pickColorIndex(palette: string[]): number;
-export function moveFallingParticle<T extends Particle>(particle: T, deltaSeconds: number, wind: number, width: number, height: number, isSpawning?: boolean, surface?: FallSurface<T> | null): boolean;
+export function resolveSettleOn(value: string | string[] | SettleOnParams | null | undefined): {
+    selectors: string[];
+    params: SettleOnParams;
+};
+export function findPlatformLanding<T extends Particle>(previousY: number, particle: T, platforms: Platform<T>[]): Platform<T> | null;
+export function moveFallingParticle<T extends Particle>(particle: T, deltaSeconds: number, wind: number, width: number, height: number, isSpawning?: boolean, surface?: FallSurface<T> | null, platforms?: Platform<T>[]): boolean;
 /**
  * Интерфейс частицы осадков — общее для снежинки, листа и любого другого вида:
  * именно это нужно слою, чтобы двигать частицу, заворачивать за края экрана и осаждать её.
@@ -144,6 +150,134 @@ export type FallParams = {
      * элементы и некорректные селекторы игнорируются. По умолчанию выключено: слой рисуется по всему экрану. Меняется на лету.
      */
     exclude?: string | string[] | undefined;
+    /**
+     * CSS-селекторы элементов, на которых оседают частицы («крыша»):
+     * один селектор либо массив, либо объект с настройками (см. SettleOnParams). Снег копится на верхнем крае элемента,
+     * а когда элемент сдвигается (скролл, layout, анимация) - крыша срывается частицами и падает вниз; после паузы покоя
+     * копится заново. Работает вместе с settle и без него; до `maxHeight` (по умолчанию 10 px), тает по приходу снега,
+     * как земляной покров, - оттого остаётся барханами, а не ровной полосой. У вида без покрова (createSurface не задан)
+     * параметр ни на что не влияет. Меняется на лету.
+     */
+    settleOn?: string | string[] | SettleOnParams | undefined;
+};
+/**
+ * Интерфейс настроек оседания на элементы (параметр settleOn): настройки покрова (см. SettleParams)
+ * плюс селекторы элементов и пауза покоя.
+ *
+ * Покров платформы по умолчанию тоньше земляного (maxHeight 10 px) и принимает вклад частиц вдвое мельче (depositScale 0.5),
+ * а тает по приходу снега, как и он, только мягче (meltRate подбирается сам): крыша держится барханами, пока идут осадки,
+ * и не «кипит» волнами; meltRate 0 - не тает до завершения (finish).
+ */
+export type SettleOnParams = {
+    /**
+     * CSS-селекторы элементов-платформ: один селектор либо массив.
+     */
+    selectors: string | string[];
+    /**
+     * Секунды покоя элемента, после которых на нём начинает копиться крыша:
+     * пока элемент движется (скролл, layout, анимация), частицы платформу пролетают. По умолчанию 3.
+     */
+    calmSeconds?: number | undefined;
+    /**
+     * Максимальная высота крыши, px (см. SettleParams.maxHeight). По умолчанию 10.
+     */
+    maxHeight?: number | undefined;
+    /**
+     * Скорость таяния крыши, px/с (см. SettleParams.meltRate). По умолчанию подбирается сама -
+     * по приходу снега, как у земляного покрова: крыша остаётся барханами, а не выравнивается в полосу. 0 - не тает до finish.
+     */
+    meltRate?: number | undefined;
+    /**
+     * Цвет крыши (см. SettleParams.color). По умолчанию - цвет осадков.
+     */
+    color?: string | undefined;
+    /**
+     * Прозрачность крыши (см. SettleParams.opacity). По умолчанию 1.
+     */
+    opacity?: number | undefined;
+    /**
+     * Масштаб вклада частицы в крышу (см. SettleParams.depositScale). По умолчанию 0.5:
+     * на тонкой крыше бугорок обычного размера - половина всей крыши, и рельеф «кипит»; с мелким вкладом крыша спокойна.
+     */
+    depositScale?: number | undefined;
+};
+/**
+ * Интерфейс платформы - «крыши» элемента, на которую оседают частицы (параметр settleOn).
+ * Позиция - в координатах слоя, поверхность - в локальных координатах платформы (колонки от 0 до width,
+ * верх крыши на y = 0, снег над крышей - с отрицательным y).
+ */
+export type Platform<T> = {
+    /**
+     * Левый край, px.
+     */
+    left: number;
+    /**
+     * Верхний край («крыша»), px.
+     */
+    top: number;
+    /**
+     * Ширина, px: число колонок покрова.
+     */
+    width: number;
+    /**
+     * Элемент, с которого взята позиция.
+     */
+    element: Element;
+    /**
+     * Максимальная высота крыши, px: смещение при отрисовке.
+     */
+    maxHeight: number;
+    /**
+     * Скругление левого верхнего угла элемента, px: посадка клэмпится к прямому участку.
+     */
+    radiusLeft: number;
+    /**
+     * Скругление правого верхнего угла, px.
+     */
+    radiusRight: number;
+    /**
+     * Секунда слоя, с которой платформа стоит на этом месте (для паузы покоя).
+     */
+    stableSince: number;
+    /**
+     * Покров платформы: тот же, что у земли, но платформы ширины элемента.
+     */
+    surface: FallSurface<T>;
+    /**
+     * Баланс автоматического таяния крыши: тот, что попросил покров (roofMeltBalance),
+     * либо трекерский; трекер передаёт его в surface.melt.
+     */
+    meltBalance: number;
+};
+/**
+ * Патч осевшей частицы, которым покров отдаёт своё содержимое при стряхивании (FallSurface.shakeOff):
+ * набор полей для kind.createParticle в локальных координатах платформы (x от 0 до width, y от верха крыши).
+ * Слою нужны только эти поля; остальные - поля вида (силуэт, картинка, поворот).
+ */
+export type ShakeOffParticle = {
+    /**
+     * Позиция по горизонтали, px.
+     */
+    x: number;
+    /**
+     * Позиция по вертикали от верха платформы, px: отрицательная - над крышей.
+     */
+    y: number;
+    /**
+     * Радиус частицы, px.
+     */
+    radius: number;
+    /**
+     * Прозрачность частицы.
+     */
+    opacity: number;
+};
+/**
+ * Стрях с платформы: частица с импульсом, летящая по физике осадков плюс затухающий толчок.
+ */
+export type Debris<T> = T & {
+    vx: number;
+    vy: number;
 };
 /**
  * Интерфейс параметров вида осадков по умолчанию: подставляется, пока пользователь не задал свои.
@@ -214,8 +348,15 @@ export type FallSurface<T> = {
     update: (params: import("./snowSurface.js").SettleParams) => void;
     /**
      * Уменьшиться за deltaSeconds; когда осадки закончились (isFinishing), покров тает быстрее.
+     * balance - во сколько раз автоматическое таяние сильнее прихода частиц (крыши settleOn тают мягче земляного покрова).
      */
-    melt: (deltaSeconds: number, isFinishing: boolean) => void;
+    melt: (deltaSeconds: number, isFinishing: boolean, balance?: number) => void;
+    /**
+     * Баланс автоматического таяния на крыше settleOn, который просит материал
+     * покрова: трекер передаёт его в melt вместо своего. Не задан - трекерский (у снега барханы держит именно он;
+     * ковру нужно гораздо мягче - см. carpet.js).
+     */
+    roofMeltBalance?: number | undefined;
     /**
      * Нарисовать
      * покров вдоль нижнего края слоя; pixelRatio — плотность пикселей слоя (1 — CSS-пиксели, 2 — Retina): нужна покрову
@@ -230,4 +371,10 @@ export type FallSurface<T> = {
      * Подогнать покров под новую ширину экрана, сохранив осевшее.
      */
     resize: (width: number) => void;
+    /**
+     * Отдать осевшее патчами частиц (в локальных координатах
+     * поверхности) и очиститься: пользуется слой, когда владельца поверхности больше нет на её месте (сдвиг платформы
+     * settleOn). Чужие покровы могут не иметь метода - тогда осевшее просто теряется.
+     */
+    shakeOff?: (() => ShakeOffParticle[]) | undefined;
 };

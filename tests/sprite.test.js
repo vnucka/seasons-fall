@@ -382,12 +382,19 @@ describe('createSpriteFallKind', () => {
 	});
 
 	describe('createSurface', () => {
-		/** Частица для посадки на покров: размер 4 px (radius 2), первый цвет палитры, первая картинка набора. */
-		const PARTICLE = {radius: 2, colorIndex: 0, spritePick: 0, opacity: 0.8};
+		/** Частица для посадки на покров: размер 4 px (radius 2), первый цвет палитры, первая картинка набора; лежит
+		 * без наклона (Math.random 0.5), а её посадочная поза совпадает с позой покоя - доезд позу не меняет. */
+		const PARTICLE = {radius: 2, colorIndex: 0, spritePick: 0, opacity: 0.8, rotation: (Math.PI / 2)};
+
+		/** Довести посадку: доезд из посадочной позы в позу покоя завершён, ковёр при этом не тает. */
+		const rest = (surface) => {
+			surface.update({meltRate: 0});
+			surface.melt(1, false);
+		};
 
 		describe('By default the carpet: the landed particles lie down with their own pictures, like the leaf carpet', () => {
 			beforeEach(() => {
-				// Лежащая частица ложится набок без наклона, поворот −π/2
+				// Лежащая частица ложится набок без наклона, поворот π/2
 				vi.spyOn(Math, 'random').mockReturnValue(0.5);
 			});
 
@@ -409,7 +416,7 @@ describe('createSpriteFallKind', () => {
 
 				// Лежит у самой земли своей картинкой, набок — без заливок, в отличие от снежных «барханов»
 				expect(context.translate).toHaveBeenCalledTimes(1);
-				expect(context.rotate).toHaveBeenCalledWith((-Math.PI / 2));
+				expect(context.rotate).toHaveBeenCalledWith((Math.PI / 2));
 				expect(context.drawImage).toHaveBeenCalledWith(IMAGES[0], -2, -2, 4, 4);
 				expect(context.fill).not.toHaveBeenCalled();
 
@@ -485,6 +492,9 @@ describe('createSpriteFallKind', () => {
 					surface.deposit(50, PARTICLE);
 				}
 
+				// Довести посадку до позы покоя, не растапливая ковёр
+				rest(surface);
+
 				surface.render(context, 100, 720, ['#abcdef']);
 
 				// От земли до верхушки помещается слой от 0.8 до 5 px - четыре частицы через 1.4 px, старшие ушли в землю;
@@ -492,6 +502,34 @@ describe('createSpriteFallKind', () => {
 				const ys = context.translate.mock.calls.map(([, y]) => y).sort((a, b) => (b - a));
 
 				expect(ys).toEqual([0.8, 2.2, 3.6, 5].map((top) => expect.closeTo((720 - top - 1), 5)));
+			});
+
+			test('A landed particle eases from its falling pose into lying down instead of snapping to it', () => {
+				const surface = kind.createSurface(100, {meltRate: 0});
+				const context = createContext();
+
+				/** Углы поворота лежащей картинки в последнем кадре. */
+				const readAngles = () => {
+					context.rotate.mockClear();
+					surface.render(context, 100, 720, ['#abcdef']);
+
+					return context.rotate.mock.calls.map(([angle]) => angle);
+				};
+
+				surface.deposit(50, {...PARTICLE, rotation: 0.3});
+
+				// Первый кадр после посадки - тот же поворот, что в падении: никакого щелчка
+				expect(readAngles()).toEqual([0.3]);
+
+				// Половина доезда (0.15 из 0.3 с): без своей скорости поле проходит половину пути
+				surface.melt(0.15, false);
+
+				expect(readAngles()[0]).toBeCloseTo((0.3 + ((Math.PI / 2) - 0.3) / 2), 6);
+
+				surface.melt(0.2, false);
+
+				// Доехал до позы покоя - ближайшей из лежачих (без разворота на 180°)
+				expect(readAngles()[0]).toBeCloseTo((Math.PI / 2), 6);
 			});
 
 			test('Keeps up to a thousand lying particles: the limit is a safety net, not a routine', () => {

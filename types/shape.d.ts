@@ -4,7 +4,7 @@ export function createShapeParticleFactory<Id extends string>({ defaults, shapes
     shapes: Map<Id, ShapeTracer>;
     motion?: ShapeMotion | undefined;
 }): (width: number, height: number, params: ShapeParams, isStatic: boolean) => Shape<Id>;
-export function moveShapeParticle<Id = string>(particle: Shape<Id>, deltaSeconds: number, wind: number, width: number, height: number, isSpawning?: boolean, surface?: FallSurface<Shape<Id>> | null): boolean;
+export function moveShapeParticle<Id = string>(particle: Shape<Id>, deltaSeconds: number, wind: number, width: number, height: number, isSpawning?: boolean, surface?: FallSurface<Shape<Id>> | null, platforms?: import("./particle.js").Platform<Shape<Id>>[]): boolean;
 export function drawShape<Id = string>(context: CanvasRenderingContext2D, shape: DrawableShape<Id>, color: string, tracers: Map<Id, ShapeTracer>, opacity?: number, minFlipWidth?: number): void;
 export function renderShapes<Id = string>(context: CanvasRenderingContext2D, particles: Shape<Id>[], palette: string[], tracers: Map<Id, ShapeTracer>, _pixelRatio?: number, opacity?: number, minFlipWidth?: number): void;
 export function getShapePath(tracer: ShapeTracer): string;

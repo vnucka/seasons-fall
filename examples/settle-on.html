@@ -1,0 +1,221 @@
+<!doctype html>
+<html lang="ru">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<title>seasons-fall — осадки на элементах (settleOn)</title>
+	<style>
+		html {
+			background: linear-gradient(180deg, #0b3d91 0%, #1d6fd1 100%);
+		}
+
+		body {
+			margin: 0;
+			min-height: 100vh;
+			font: 16px/1.5 system-ui, sans-serif;
+			color: #1f2933;
+		}
+
+		main {
+			max-width: 720px;
+			margin: 0 auto;
+			padding: 48px 24px 40vh;
+		}
+
+		h1 {
+			margin: 0 0 8px;
+			color: #fff;
+		}
+
+		p {
+			margin: 0 0 24px;
+			color: #dbeafe;
+		}
+
+		code {
+			padding: 2px 6px;
+			border-radius: 4px;
+			background: rgba(255, 255, 255, 0.15);
+			color: #fff;
+		}
+
+		/* Переключатель вида осадков: пилюля, активный режим подсвечен */
+		.kinds {
+			display: inline-flex;
+			margin: 0 0 24px;
+			border: 1px solid rgba(255, 255, 255, 0.25);
+			border-radius: 999px;
+			background: rgba(255, 255, 255, 0.1);
+		}
+
+		.kinds button {
+			padding: 6px 16px;
+			border: 0;
+			border-radius: 999px;
+			background: none;
+			font: inherit;
+			color: #dbeafe;
+			cursor: pointer;
+		}
+
+		.kinds button[aria-checked="true"] {
+			background: #fff;
+			color: #0b3d91;
+		}
+
+		/* Ползунок скорости: рядом с переключателем вида, светлый текст на тёмном фоне */
+		.speed {
+			display: inline-flex;
+			align-items: center;
+			gap: 8px;
+			margin: 0 0 24px;
+			padding-left: 16px;
+			font-size: 14px;
+			color: #dbeafe;
+		}
+
+		.speed output {
+			min-width: 3.5em;
+		}
+
+		.card {
+			margin: 0 0 96px;
+			padding: 16px;
+			border: 1px solid rgba(255, 255, 255, 0.25);
+			border-radius: 12px;
+			background: #0b3d91;
+			color: #dbeafe;
+		}
+
+		.card h2 {
+			margin: 0 0 8px;
+			font-size: 18px;
+			color: #fff;
+		}
+
+		.card p {
+			margin: 0;
+		}
+
+		.card--round {
+			border-radius: 32px;
+		}
+
+		/* Карточка едет вверх-вниз: её крыша срывается на каждой смене позиции */
+		.card--animated {
+			width: 60%;
+			margin-left: auto;
+			margin-right: auto;
+			animation: float 6s ease-in-out infinite;
+		}
+
+		@keyframes float {
+			0%, 100% {
+				transform: translateY(0);
+			}
+
+			50% {
+				transform: translateY(-120px);
+			}
+		}
+	</style>
+</head>
+<body>
+	<main>
+		<h1>Осадки на элементах</h1>
+
+		<div class="kinds" role="radiogroup" aria-label="Что падает">
+			<button type="button" role="radio" aria-checked="true" data-kind="snow">Снег</button>
+			<button type="button" role="radio" aria-checked="false" data-kind="leaves">Листья</button>
+			<button type="button" role="radio" aria-checked="false" data-kind="sakura">Сакура</button>
+		</div>
+
+		<label class="speed">Скорость
+			<input id="speed" type="range" min="0.25" max="3" step="0.25" value="1">
+			<output id="speed-value" for="speed">1&times;</output>
+		</label>
+
+		<p>
+			<code>settleOn: '.card'</code> - осадки копятся на верхнем крае карточек: снег барханами, листья и лепестки
+			сакуры - ковром из самих частиц.
+			Прокрутите страницу: крыши срываются и осыпаются вниз, после паузы покоя копятся заново.
+			У краёв карточек крыша сходит на нет плавным скосом; у круглой карточки заканчивается там, где начинается
+			скругление. Бегущая карточка всё время движется, и на неё ничего не ложится.
+			Осевшее внизу - обычный <code>settle</code>.
+		</p>
+
+		<div class="card">
+			<h2>Первая карточка</h2>
+			<p>Ровная крыша появляется через три секунды покоя.</p>
+		</div>
+
+		<div class="card card--round">
+			<h2>Круглая карточка</h2>
+			<p>Осадки доходят до начала скругления и осыпаются вдоль него плавным скосом, не нависая над дугой.</p>
+		</div>
+
+		<div class="card card--animated">
+			<h2>Бегущая карточка</h2>
+			<p>Она всегда в движении, поэтому пауза покоя не наступает и осадки на неё не ложатся.</p>
+		</div>
+
+		<div class="card">
+			<h2>Последняя карточка</h2>
+			<p>Ниже - земля: там обычный покров из <code>settle</code>.</p>
+		</div>
+	</main>
+
+	<script src="../dist/seasons-fall.global.js"></script>
+	<script>
+		// Общие для всех видов; count не задан у листьев и сакуры - их плотность по площади экрана сама подобрана
+		var kinds = {
+			snow:   {create: SeasonsFall.createSnowFall,   params: {count: 120}},
+			leaves: {create: SeasonsFall.createLeavesFall, params: {}},
+			sakura: {create: SeasonsFall.createSakuraFall, params: {}},
+		};
+
+		var fall = null;
+
+		/** Множитель скорости с ползунка: общий для всех видов, переживает переключение вида (слой пересоздаётся). */
+		var speedMultiplier = 1;
+
+		function showFalling(kind) {
+			var buttons = document.querySelectorAll('.kinds button');
+
+			for (var i = 0; i < buttons.length; i++) {
+				buttons[i].setAttribute('aria-checked', String(buttons[i].dataset.kind === kind));
+			}
+
+			if (fall) {
+				fall.stop(); // снимает canvas вместе с крышами: новый вид начинает с чистого слоя
+			}
+
+			fall = kinds[kind].create(Object.assign(
+				{wind: {min: -20, max: 20}, settle: true, settleOn: '.card', speedMultiplier: speedMultiplier},
+				kinds[kind].params
+			));
+			fall.start();
+
+			window.fall = fall; // слой в консоли: перебрать параметры, остановить
+		}
+
+		document.querySelector('.kinds').addEventListener('click', function (event) {
+			if (event.target.dataset.kind) {
+				showFalling(event.target.dataset.kind);
+			}
+		});
+
+		document.getElementById('speed').addEventListener('input', function (event) {
+			speedMultiplier = Number(event.target.value);
+
+			document.getElementById('speed-value').textContent = speedMultiplier + '\u00d7';
+
+			if (fall) {
+				fall.update({speedMultiplier: speedMultiplier});
+			}
+		});
+
+		showFalling('snow');
+	</script>
+</body>
+</html>

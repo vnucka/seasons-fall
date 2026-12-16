@@ -1,5 +1,5 @@
 import {getRandom, moveFallingParticle, pickColorIndex, resolveColorPalette, resolveRange} from './particle.js';
-import {createCarpet} from './carpet.js';
+import {createCarpet, resolveLyingRotation, TOUCH_SINK} from './carpet.js';
 
 /** @typedef {import('./particle.js').KindDefaults} KindDefaults */
 /** @typedef {import('./particle.js').FallDensity} FallDensity */
@@ -301,15 +301,16 @@ export const createShapeParticleFactory = ({defaults, shapes, motion = {}}) => {
  * @param {number} height
  * @param {boolean} [isSpawning] Появляются ли новые частицы.
  * @param {FallSurface<Shape<Id>>|null} [surface] Покров, на который оседает частица; null - улетает за край экрана.
+ * @param {import('./particle.js').Platform<Shape<Id>>[]} [platforms] Спокойные платформы кадра (settleOn).
  *
  * @returns {boolean} Осталась ли частица в потоке: false - улетела за нижнюю границу и не будет перерождена.
  */
-export const moveShapeParticle = (particle, deltaSeconds, wind, width, height, isSpawning = true, surface = null) => {
+export const moveShapeParticle = (particle, deltaSeconds, wind, width, height, isSpawning = true, surface = null, platforms = []) => {
 	particle.rotation  = (particle.rotation + (particle.rotationSpeed * deltaSeconds));
 	particle.flipPhase = (particle.flipPhase + (particle.flipFrequency * deltaSeconds));
 	particle.flip      = Math.cos(particle.flipPhase);
 
-	return moveFallingParticle(particle, deltaSeconds, wind, width, height, isSpawning, surface);
+	return moveFallingParticle(particle, deltaSeconds, wind, width, height, isSpawning, surface, platforms);
 };
 
 /**
@@ -411,15 +412,23 @@ export const createShapeCarpet = (width, params, tracers) => {
 	/** @type {import('./carpet.js').CarpetOptions<Shape<Id>, {shape: Id, flip: number}>} */
 	const options = {
 		depositSize: SHAPE_DEPOSIT_SIZE,
-		// Лежит горизонтально, с небольшим наклоном в любую сторону, плашмя любой стороной к зрителю
+		// Поза покоя продолжает посадочную: в момент касания ковра частица не «щёлкает» в случайную позу, а мягко
+		// доваливается до неё за доезд (createCarpet transition)
 		settle: (particle) => ({
 			size:        particle.size,
 			shape:       particle.shape,
 			colorIndex:  particle.colorIndex,
 			baseOpacity: particle.opacity,
 			groundSink:  GROUND_SINK,
-			rotation:    ((Math.PI / 2) + getRandom(-MAX_GROUND_TILT, MAX_GROUND_TILT)),
-			flip:        ((0.5 > Math.random() ? 1 : -1) * getRandom(MIN_LYING_FLIP, 1)),
+			// Горизонтально, с небольшим наклоном в любую сторону; вершиной влево или вправо - как ближе к посадочной
+			// позе, чтобы доваливаться меньше чем на четверть оборота
+			rotation:    resolveLyingRotation(particle.rotation, MAX_GROUND_TILT),
+			// Плашмя, той стороной, какой частица была повёрнута в момент касания
+			flip:        ((particle.flip < 0 ? -1 : 1) * getRandom(MIN_LYING_FLIP, 1)),
+			// Касание: центр в радиусе над ковром; переворот и утопленность едут до покоя без своей скорости
+			from:        {rotation: particle.rotation, flip: particle.flip, groundSink: TOUCH_SINK},
+			// Вращение в касании - как у падающего листа: доезд гасит его плавно, без рывка
+			fromSpeed:   {rotation: particle.rotationSpeed},
 		}),
 		// Прозрачность частицы (с таянием у земли) и ковра перемножаются внутри drawShape
 		draw:   (context, record, paint) => drawShape(context, record, (null === paint.color ? paint.palette[record.colorIndex % paint.palette.length] : paint.color), tracers, paint.opacity),

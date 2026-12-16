@@ -1,5 +1,6 @@
-import {hasDocument, resolveColorPalette, resolveCount, resolveFps, resolveOpacity, resolvePixelRatio, resolveSpeedMultiplier, skipUndefinedParams} from './particle.js';
+import {findPlatformLanding, getRandom, hasDocument, resolveColorPalette, resolveCount, resolveFps, resolveOpacity, resolvePixelRatio, resolveSpeedMultiplier, skipUndefinedParams} from './particle.js';
 import {createExclusionTracker} from './exclusion.js';
+import {createPlatformTracker} from './platforms.js';
 import {createRandomWind} from './wind.js';
 
 /** @typedef {import('./particle.js').Particle} Particle */
@@ -7,9 +8,13 @@ import {createRandomWind} from './wind.js';
 /** @typedef {import('./particle.js').KindDefaults} KindDefaults */
 /** @typedef {import('./particle.js').FallDensity} FallDensity */
 /** @template T @typedef {import('./particle.js').FallSurface<T>} FallSurface */
+/** @template T @typedef {import('./particle.js').Platform<T>} Platform */
+/** @typedef {import('./particle.js').ShakeOffParticle} ShakeOffParticle */
+/** @template T @typedef {import('./particle.js').Debris<T>} Debris */
 /** @typedef {import('./snowSurface.js').SettleParams} SettleParams */
 /** @typedef {import('./wind.js').RandomWind} RandomWind */
 /** @typedef {import('./exclusion.js').ExclusionTracker} ExclusionTracker */
+/** @template T @typedef {import('./platforms.js').PlatformTracker<T>} PlatformTracker */
 
 /** Максимальная длительность кадра, с: защита от скачка частиц после возврата на вкладку. */
 const MAX_DELTA_SECONDS = 0.05;
@@ -28,6 +33,18 @@ const WIND_CALM_RATIO = 0.5;
 
 /** Медиа-запрос системной настройки «уменьшить движение». */
 const REDUCED_MOTION_QUERY = '(prefers-reduced-motion: reduce)';
+
+/** Скорость разлёта стряхнутого покрова, px/с: крыши частицы разлетаются в стороны до того, как пойдёт обычное падение. */
+const SHAKE_BURST_SPEED = 80;
+
+/** Постоянная времени затухания импульса стряха, с: разлёт гаснет за долю секунды, дальше работает физика осадков. */
+const DEBRIS_TAU_SECONDS = 0.6;
+
+/** Максимум частиц за одно стряхивание: крыша рассыпается заметным облаком крошки, но не превращается в пургу. */
+const MAX_DEBRIS_PER_SHAKE = 240;
+
+/** Максимум стряха на слое: излишек исчезает - «распался» не значит «сохранил массу». */
+const MAX_DEBRIS = 600;
 
 /**
  * Интерфейс контроллера осадков (снегопада, листопада).
@@ -64,8 +81,9 @@ const REDUCED_MOTION_QUERY = '(prefers-reduced-motion: reduce)';
  * @property {FallDensity} density Плотность частиц: как считать их количество по площади экрана, если count не задан.
  * @property {(width: number, height: number, params: FallParams, isStatic: boolean) => T} createParticle Создать частицу
  * со случайными параметрами над верхним краем (или по всей площади — для статичного вида без анимации, isStatic).
- * @property {(particle: T, deltaSeconds: number, wind: number, width: number, height: number, isSpawning: boolean, surface: FallSurface<T>|null) => boolean} moveParticle
- * Сместить частицу на один кадр. false — частица покинула экран и не будет перерождена.
+ * @property {(particle: T, deltaSeconds: number, wind: number, width: number, height: number, isSpawning: boolean, surface: FallSurface<T>|null, platforms?: Platform<T>[]) => boolean} moveParticle
+ * Сместить частицу на один кадр. false — частица покинула экран и не будет перерождена. platforms - спокойные платформы
+ * кадра (settleOn): частица садится на пересечённую сверху вниз крышу; чужой вид без проброса платформ не оседает на них.
  * @property {(context: CanvasRenderingContext2D, particles: T[], palette: string[], pixelRatio: number, opacity: number) => void} renderParticles Нарисовать
  * все частицы; цвет частицы — palette[particle.colorIndex % palette.length]; pixelRatio — плотность пикселей слоя
  * (1 — CSS-пиксели, 2 — Retina): нужна виду из картинок, чтобы подобрать спрайты, виду из путей — нет; opacity — прозрачность
@@ -79,6 +97,8 @@ const REDUCED_MOTION_QUERY = '(prefers-reduced-motion: reduce)';
  * Частицы всегда начинаются сверху и плавно заполняют экран, без резкого появления.
  * С параметром exclude слой рисуется вокруг выбранных элементов - осадки остаются фоном за контентом.
  * С параметром settle частицы оседают внизу экрана: снег — «барханами», листья — ковром; осевшее тает со временем.
+ * С параметром settleOn частицы оседают на верхнем крае выбранных элементов («крыша»); при движении элемента
+ * крыша рассыпается частицами и падает вниз, после паузы покоя копится заново.
  * У вида без покрова (createSurface не задан) оседания нет — параметр settle ни на что не влияет.
  * Не зависит от фреймворка: годится для любого приложения.
  * На сервере (без document) start() ничего не делает — безопасно для SSR.
@@ -141,6 +161,21 @@ export const createFall = (kind, initialParams = {}, options = {}) => {
 	 * @type {ExclusionTracker|null}
 	 */
 	let exclusion = null;
+
+	/**
+	 * Трекер платформ (параметр settleOn) - «крыш» элементов; null - слой не создан.
+	 *
+	 * @type {PlatformTracker<T>|null}
+	 */
+	let platforms = null;
+
+	/**
+	 * Стрях - частицы, сорванные платформами, с импульсом; отдельно от particles: syncCount их не режет,
+	 * а moveParticles не возрождает наверху.
+	 *
+	 * @type {Debris<T>[]}
+	 */
+	let debris = [];
 
 	/** Ширина слоя, px. */
 	let width = 0;
@@ -305,7 +340,11 @@ export const createFall = (kind, initialParams = {}, options = {}) => {
 		surface.update(settleParams);
 	};
 
-	/** Отрисовать все частицы и осевшее внизу, затем вытереть исключённые области (параметр exclude). */
+	/**
+	 * Отрисовать кадр: частицы, земля, стрях - затем вытереть exclude-области и поверх них нарисовать крыши
+	 * (settleOn) - так снег не заходит внутрь исключённого элемента. Чужие exclude-прямоугольники вытираются
+	 * повторно: крыша не должна лечь на модалку поверх элемента.
+	 */
 	const render = () => {
 		if (null === context) {
 			return;
@@ -320,10 +359,30 @@ export const createFall = (kind, initialParams = {}, options = {}) => {
 		context.globalAlpha = 1;
 		surface?.render(context, width, height, palette, pixelRatio);
 
+		if (0 < debris.length) {
+			kind.renderParticles(context, debris, palette, pixelRatio, layerOpacity);
+			context.globalAlpha = 1;
+		}
+
 		// Исключённые области (exclude) вытираются после отрисовки: слой прозрачен, сквозь вытертое виден контент.
 		// Вытирание, а не клип-маска: перекрытие двух элементов просто стирается дважды, even-odd же рисовал бы на нём.
-		for (const rect of exclusion?.getRects(width, height) ?? []) {
+		const rects = exclusion?.getRects(width, height) ?? [];
+
+		for (const rect of rects) {
 			context.clearRect(rect.x, rect.y, rect.width, rect.height);
+		}
+
+		if (null !== platforms) {
+			// Крыша рисуется после вытирания (её нижний пиксель совпадает с верхом exclude-дырки своего элемента),
+			// поэтому нарисованные крыши заставляют вытереть чужие дырки ещё раз - своя крыша остаётся,
+			// модалка поверх крыши - чистой.
+			if (true === platforms.render(context, palette, pixelRatio)) {
+				for (const rect of rects) {
+					if (false === platforms.hasElement(rect.element)) {
+						context.clearRect(rect.x, rect.y, rect.width, rect.height);
+					}
+				}
+			}
 		}
 	};
 
@@ -332,11 +391,12 @@ export const createFall = (kind, initialParams = {}, options = {}) => {
 	 *
 	 * @param {number} deltaSeconds
 	 * @param {number} wind
+	 * @param {Platform<T>[]} resting Платформы кадра, на которые можно сесть.
 	 */
-	const moveParticles = (deltaSeconds, wind) => {
+	const moveParticles = (deltaSeconds, wind, resting) => {
 		if (isSpawning) {
 			for (const particle of particles) {
-				kind.moveParticle(particle, deltaSeconds, wind, width, height, true, surface);
+				kind.moveParticle(particle, deltaSeconds, wind, width, height, true, surface, resting);
 			}
 
 			return;
@@ -346,7 +406,7 @@ export const createFall = (kind, initialParams = {}, options = {}) => {
 		let aliveCount = 0;
 
 		for (const particle of particles) {
-			const isAlive = kind.moveParticle(particle, deltaSeconds, wind, width, height, false, surface);
+			const isAlive = kind.moveParticle(particle, deltaSeconds, wind, width, height, false, surface, resting);
 
 			if (isAlive) {
 				particles[aliveCount] = particle;
@@ -358,12 +418,101 @@ export const createFall = (kind, initialParams = {}, options = {}) => {
 	};
 
 	/**
-	 * Закончились ли осадки: частицы улетели и осевшее растаяло.
+	 * Рассыпать крышу платформы в стрях: патчи становятся частицами вида с импульсом в случайную сторону.
+	 * Поверх капов берётся каждый k-й патч - снег сыплется по всей ширине крыши, а не только с её левого края;
+	 * совсем излишек исчезает - «распался» не значит «сохранил массу».
+	 *
+	 * @param {Platform<T>} platform
+	 * @param {ShakeOffParticle[]} patches
+	 */
+	const shakeOff = (platform, patches) => {
+		const budget = Math.max(0, Math.min(MAX_DEBRIS_PER_SHAKE, (MAX_DEBRIS - debris.length)));
+		const step   = Math.max(1, Math.ceil((patches.length / Math.max(1, budget))));
+		let   taken  = 0;
+
+		for (let index = 0; (index < patches.length) && (taken < budget); index += step) {
+			// Частица вида даёт физику (скорость, раскачивание, видовые поля), патч - положение и осевшие поля вида
+			const particle = Object.assign(kind.createParticle(width, height, params, false), patches[index], {
+				vx: (getRandom(-1, 1) * SHAKE_BURST_SPEED),
+				vy: 0,
+			});
+
+			// Патч - в локальных координатах платформы: сдвинуть к её прямоугольнику
+			particle.x += platform.left;
+			particle.y += platform.top;
+
+			debris.push(particle);
+			taken++;
+		}
+	};
+
+	/**
+	 * Проводить стрях за кадр: импульс разлёта затухает экспоненциально, дальше - обычная физика падения
+	 * (движение отдаётся виду, чтобы частицы продолжали крутиться). Пересечение крыши проверяем на всём
+	 * смещении кадра - импульс плюс падение, - иначе быстрые частицы (листья) пролетают крышу насквозь.
+	 * Сел на спокойную платформу или на землю - оставил вклад и исчез; ушёл за нижний край - исчез.
+	 *
+	 * @param {number} deltaSeconds
+	 * @param {number} wind
+	 * @param {Platform<T>[]} resting
+	 */
+	const moveDebris = (deltaSeconds, wind, resting) => {
+		if (0 === debris.length) {
+			return;
+		}
+
+		const decay = Math.exp((-deltaSeconds / DEBRIS_TAU_SECONDS));
+
+		/** @type {Debris<T>[]} */
+		const alive = [];
+
+		for (const particle of debris) {
+			const previousY = particle.y;
+
+			particle.vx  = (particle.vx * decay);
+			particle.vy  = (particle.vy * decay);
+			particle.x  += (particle.vx * deltaSeconds);
+			particle.y  += (particle.vy * deltaSeconds);
+
+			// Физика вида без покрова: false - целиком ушла за нижний край. Посадку на крышу и землю считаем сами -
+			// moveFallingParticle при isSpawning = false её не делает (так задумано для finish)
+			const isInside = kind.moveParticle(particle, deltaSeconds, wind, width, height, false, null);
+
+			// Платформа: грань крыши пересечена сверху вниз за кадр
+			const landing = (0 < resting.length) ? findPlatformLanding(previousY, particle, resting) : null;
+
+			if (null !== landing) {
+				const localX = Math.min(Math.max((particle.x - landing.left), landing.radiusLeft), (landing.width - landing.radiusRight));
+
+				landing.surface.deposit(localX, particle);
+
+				continue;
+			}
+
+			// Линия земли того же толка: верх покрова в колонке частицы; пересечённая за кадр линия тоже считается,
+			// даже если частица уже целиком под ней
+			if (null !== surface && (particle.y + particle.radius) >= (height - surface.getHeight(particle.x))) {
+				surface.deposit(particle.x, particle);
+
+				continue;
+			}
+
+			if (true === isInside) {
+				alive.push(particle);
+			}
+		}
+
+		debris = alive;
+	};
+
+	/**
+	 * Закончились ли осадки: частицы и стрях улетели, осевшее на земле и на крышах растаяло.
 	 *
 	 * @returns {boolean}
 	 */
 	const isFallGone = () => {
-		return (0 === particles.length && (null === surface || surface.isEmpty()));
+		return (0 === particles.length) && (0 === debris.length) && (null === surface || surface.isEmpty()) &&
+			(null === platforms || platforms.isEmpty());
 	};
 
 	/**
@@ -397,10 +546,25 @@ export const createFall = (kind, initialParams = {}, options = {}) => {
 		lastTime        = now;
 		elapsedSeconds += deltaSeconds;
 
+		// Крыши settleOn: переизмерить элементы; ушедшие со своего места отдают осевшее - оно становится стряхом
+		if (null !== platforms) {
+			for (const shaken of platforms.sync(elapsedSeconds, width, height)) {
+				shakeOff(shaken.platform, shaken.patches);
+			}
+		}
+
+		/** Платформы, простоявшие паузу покоя: только на них садятся частицы и стрях. */
+		const resting = (null === platforms ? [] : platforms.calm(elapsedSeconds));
+
 		// Множитель скорости масштабирует время движения частиц: траектории те же, падение быстрее или медленнее.
 		// Покров тает в реальном времени, поэтому «барханы» при любой скорости получаются одинаковыми.
-		moveParticles((deltaSeconds * getSpeedMultiplier()), getWind(deltaSeconds));
+		const wind = getWind(deltaSeconds);
+
+		moveParticles((deltaSeconds * getSpeedMultiplier()), wind, resting);
+		moveDebris((deltaSeconds * getSpeedMultiplier()), wind, resting);
+
 		surface?.melt(deltaSeconds, (false === isSpawning));
+		platforms?.melt(deltaSeconds, (false === isSpawning));
 
 		if (false === isSpawning && isFallGone()) {
 			// Последняя частица улетела и покров растаял — снимаем слой
@@ -584,6 +748,8 @@ export const createFall = (kind, initialParams = {}, options = {}) => {
 		}
 
 		exclusion = createExclusionTracker(params.exclude);
+		// Платформы не зависят от settle: крыши работают и без оседания на землю
+		platforms = createPlatformTracker({kind, settleOn: params.settleOn});
 		syncSurface();
 		isSpawning = true;
 		syncCount();
@@ -610,10 +776,13 @@ export const createFall = (kind, initialParams = {}, options = {}) => {
 		unmountCanvas();
 
 		exclusion?.destroy();
+		platforms?.destroy();
 
 		particles      = [];
 		surface        = null;
 		exclusion      = null;
+		platforms      = null;
+		debris         = [];
 		isPaused       = false;
 		isSpawning     = false;
 		elapsedSeconds = 0;
@@ -676,6 +845,13 @@ export const createFall = (kind, initialParams = {}, options = {}) => {
 
 		if (undefined !== newParams.exclude) {
 			exclusion?.setSelectors(params.exclude);
+		}
+
+		if (undefined !== newParams.settleOn) {
+			// Селекторы сменились - прежние крыши уходят со своим осевшим: оно падает стряхом, как при сдвиге
+			for (const shaken of platforms?.setSettleOn(params.settleOn) ?? []) {
+				shakeOff(shaken.platform, shaken.patches);
+			}
 		}
 
 		if (undefined !== newParams.pixelRatio) {

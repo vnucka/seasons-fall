@@ -7,6 +7,8 @@
  * @property {number} y Верхний край, px.
  * @property {number} width Ширина, px.
  * @property {number} height Высота, px.
+ * @property {Element} element Элемент, из которого получен прямоугольник: слой, рисующий поверх элемента
+ * (платформа settleOn), отличает свою дырку от чужой.
  */
 
 /**
@@ -16,9 +18,9 @@
 const EXCLUSION_MARGIN = 1;
 
 /**
- * Значение параметра exclude (селектор либо массив) в список селекторов; пустое и некорректное - пустой список.
+ * Значение параметра exclude (селектор либо массив) в список селекторов; пустое и некорректное (в том числе null) - пустой список.
  *
- * @param {string|string[]|undefined} selectors
+ * @param {string|string[]|null|undefined} selectors
  *
  * @returns {string[]}
  */
@@ -35,36 +37,36 @@ export const resolveExclusionSelectors = (selectors) => {
 };
 
 /**
- * Интерфейс трекера исключённых областей; живёт вместе со слоем осадков.
+ * Интерфейс резолвера элементов: «селекторы -> живые элементы». Общий для трекера исключений (exclude)
+ * и трекера платформ (settleOn): обоим нужен один и тот же механизм наблюдения за документом.
  *
- * @typedef {Object} ExclusionTracker
+ * @typedef {Object} ElementResolver
  * @property {(selectors: string|string[]|undefined) => void} setSelectors Заменить список селекторов.
- * @property {(width: number, height: number) => ExclusionRect[]} getRects Прямоугольники исключённых элементов
- * для текущего кадра: с запасом, без пустых и невидимых.
+ * @property {() => Element[]} resolve Элементы всех селекторов без повторов; перепроверяются по мутациям
+ * документа и при сходе узлов с DOM.
  * @property {() => void} destroy Отключить наблюдение за документом и забыть селекторы.
  */
 
 /**
- * Создать трекер исключённых областей - элементов, поверх которых слой не рисуется.
+ * Создать резолвер элементов по селекторам.
  *
- * Прямоугольники измеряются в момент отрисовки, а не кэшируются: так области следуют за элементами при любом
- * скролле и ресайзе без слушателей. Селекторы перепроверяются по мутациям документа (новые и заменённые узлы) -
- * при ближайшем измерении.
+ * Селекторы выполняются лениво - при ближайшем обращении - и перепроверяются по мутациям документа
+ * (новые и заменённые узлы); наблюдение нужно, только когда селекторы есть.
  *
  * @example
- * const exclusion = createExclusionTracker(['#header', '.news-card']);
- * const rects = exclusion.getRects(width, height); // в момент отрисовки
+ * const resolver = createElementResolver(['#header', '.news-card']);
+ * const elements = resolver.resolve(); // в момент измерения
  *
- * @param {string|string[]|undefined} selectors CSS-селекторы исключённых элементов.
+ * @param {string|string[]|undefined} selectors CSS-селекторы.
  *
- * @returns {ExclusionTracker}
+ * @returns {ElementResolver}
  */
-export const createExclusionTracker = (selectors) => {
+export const createElementResolver = (selectors) => {
 	/** Текущий список селекторов. */
 	let selectorList = resolveExclusionSelectors(selectors);
 
 	/**
-	 * Найденные элементы; null - не выполнены либо устарели, перепроверить при ближайшем измерении.
+	 * Найденные элементы; null - не выполнены либо устарели, перепроверить при ближайшем обращении.
 	 *
 	 * @type {Element[]|null}
 	 */
@@ -77,7 +79,7 @@ export const createExclusionTracker = (selectors) => {
 	 */
 	let observer = null;
 
-	/** Селекторы выполнить заново при ближайшем измерении. */
+	/** Селекторы выполнить заново при ближайшем обращении. */
 	const invalidate = () => {
 		elements = null;
 	};
@@ -144,6 +146,65 @@ export const createExclusionTracker = (selectors) => {
 	};
 
 	/**
+	 * Элементы всех селекторов; устаревший список (мутация либо сход узла с DOM) выполняется заново.
+	 *
+	 * @returns {Element[]}
+	 */
+	const resolve = () => {
+		if (0 === selectorList.length) {
+			return [];
+		}
+
+		if (null === elements || elements.some((element) => (false === element.isConnected))) {
+			elements = resolveElements();
+		}
+
+		return elements;
+	};
+
+	/** Отключить наблюдение и забыть селекторы. */
+	const destroy = () => {
+		selectorList = [];
+		observer?.disconnect();
+		observer = null;
+		elements = null;
+	};
+
+	return {
+		setSelectors,
+		resolve,
+		destroy,
+	};
+};
+
+/**
+ * Интерфейс трекера исключённых областей; живёт вместе со слоем осадков.
+ *
+ * @typedef {Object} ExclusionTracker
+ * @property {(selectors: string|string[]|undefined) => void} setSelectors Заменить список селекторов.
+ * @property {(width: number, height: number) => ExclusionRect[]} getRects Прямоугольники исключённых элементов
+ * для текущего кадра: с запасом, без пустых и невидимых.
+ * @property {() => void} destroy Отключить наблюдение за документом и забыть селекторы.
+ */
+
+/**
+ * Создать трекер исключённых областей - элементов, поверх которых слой не рисуется.
+ *
+ * Прямоугольники измеряются в момент отрисовки, а не кэшируются: так области следуют за элементами при любом
+ * скролле и ресайзе без слушателей. За элементами следит createElementResolver.
+ *
+ * @example
+ * const exclusion = createExclusionTracker(['#header', '.news-card']);
+ * const rects = exclusion.getRects(width, height); // в момент отрисовки
+ *
+ * @param {string|string[]|undefined} selectors CSS-селекторы исключённых элементов.
+ *
+ * @returns {ExclusionTracker}
+ */
+export const createExclusionTracker = (selectors) => {
+	const resolver = createElementResolver(selectors);
+
+	/**
 	 * Прямоугольники исключённых элементов для кадра.
 	 *
 	 * @param {number} width Ширина слоя, px.
@@ -152,18 +213,9 @@ export const createExclusionTracker = (selectors) => {
 	 * @returns {ExclusionRect[]}
 	 */
 	const getRects = (width, height) => {
-		if (0 === selectorList.length) {
-			return [];
-		}
-
-		// Устарели либо часть узлов снята с DOM (перерисовка списка) - найти заново
-		if (null === elements || elements.some((element) => (false === element.isConnected))) {
-			elements = resolveElements();
-		}
-
 		const rects = [];
 
-		for (const element of elements) {
+		for (const element of resolver.resolve()) {
 			const box = element.getBoundingClientRect();
 
 			// Пустой прямоугольник (скрытый или отсоединённый элемент) пропускаем до запаса: иначе нули станут пятном
@@ -182,23 +234,15 @@ export const createExclusionTracker = (selectors) => {
 				continue;
 			}
 
-			rects.push({x: left, y: top, width: (right - left), height: (bottom - top)});
+			rects.push({x: left, y: top, width: (right - left), height: (bottom - top), element});
 		}
 
 		return rects;
 	};
 
-	/** Отключить наблюдение и забыть селекторы. */
-	const destroy = () => {
-		selectorList = [];
-		observer?.disconnect();
-		observer = null;
-		elements = null;
-	};
-
 	return {
-		setSelectors,
+		setSelectors: resolver.setSelectors,
 		getRects,
-		destroy,
+		destroy: resolver.destroy,
 	};
 };

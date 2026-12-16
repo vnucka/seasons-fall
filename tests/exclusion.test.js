@@ -54,12 +54,12 @@ describe('exclusion tracker', () => {
 	});
 
 	test('Measures found elements, rounding the box outward with a margin', () => {
-		createBoxed('#hero', {left: 10.2, top: 20.4, right: 110.6, bottom: 60.8});
+		const hero = createBoxed('#hero', {left: 10.2, top: 20.4, right: 110.6, bottom: 60.8});
 
 		const exclusion = createExclusionTracker('#hero');
 
-		// Запас 1 px и округление наружу: 10.2…110.6 × 20.4…60.8 -> 9…112 × 19…62
-		expect(exclusion.getRects(1280, 720)).toEqual([{x: 9, y: 19, width: 103, height: 43}]);
+		// Запас 1 px и округление наружу: 10.2…110.6 × 20.4…60.8 -> 9…112 × 19…62; элемент - источник прямоугольника
+		expect(exclusion.getRects(1280, 720)).toEqual([{x: 9, y: 19, width: 103, height: 43, element: hero}]);
 	});
 
 	test('Lists each element once even when several selectors match it', () => {
@@ -85,7 +85,7 @@ describe('exclusion tracker', () => {
 
 		const exclusion = createExclusionTracker(['#hidden', '#above', '#aside', '#visible']);
 
-		expect(exclusion.getRects(1280, 720)).toEqual([{x: 9, y: 19, width: 102, height: 52}]);
+		expect(exclusion.getRects(1280, 720)).toEqual([expect.objectContaining({x: 9, y: 19, width: 102, height: 52})]);
 		expect(hidden.isConnected).toBe(true);
 	});
 
@@ -123,7 +123,7 @@ describe('exclusion tracker', () => {
 		oldCard.remove();
 		const newCard = createBoxed('#card', {left: 0, top: 300, right: 100, bottom: 350});
 
-		expect(exclusion.getRects(1280, 720)).toEqual([{x: -1, y: 299, width: 102, height: 52}]);
+		expect(exclusion.getRects(1280, 720)).toEqual([{x: -1, y: 299, width: 102, height: 52, element: newCard}]);
 		expect(newCard.isConnected).toBe(true);
 	});
 
@@ -137,7 +137,7 @@ describe('exclusion tracker', () => {
 
 		exclusion.setSelectors(['#b']);
 
-		expect(exclusion.getRects(1280, 720)).toEqual([{x: 199, y: -1, width: 102, height: 52}]);
+		expect(exclusion.getRects(1280, 720)).toEqual([expect.objectContaining({x: 199, y: -1, width: 102, height: 52})]);
 
 		exclusion.setSelectors([]);
 

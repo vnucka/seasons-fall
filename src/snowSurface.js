@@ -1,4 +1,4 @@
-import {resolveOpacity} from './particle.js';
+import {resolveDepositScale, resolveOpacity} from './particle.js';
 
 /** Максимальная толщина снежного покрова по умолчанию, px. */
 const DEFAULT_MAX_HEIGHT = 48;
@@ -27,6 +27,19 @@ const DEPTH_ALPHA = 0.12;
 /** Площадь бугорка единичной высоты, px²: переводит объём снежинок в среднюю толщину покрова. */
 const DEPOSIT_UNIT_AREA = (DEPOSIT_SIGMA * Math.sqrt(2 * Math.PI));
 
+/** Шаг стряхивания, px колонок: вдвое чаще обычного снегопада - стрях мельче и плотнее него, разлетевшаяся крошка. */
+const SHAKE_STEP = 4;
+
+/** Толщина колонки, дающая частицу при стряхивании, px: тонкое место снега не отдаёт. */
+const SHAKE_MIN_HEIGHT = 0.5;
+
+/** Радиус стряхнутой снежинки на 1 px толщины колонки, px: выше сугроб - крупнее частица. */
+const SHAKE_RADIUS_GAIN = 0.3;
+
+/** Границы радиуса стряха, px: мельче падающих снежинок (1…3) - крыша рассыпается крошкой, а не тем же снегом. */
+const SHAKE_RADIUS_MIN = 0.6;
+const SHAKE_RADIUS_MAX = 2;
+
 /** Дальность бугорка от центра, колонок: 2.5 сигмы, дальше вклад незаметен. */
 const DEPOSIT_SPREAD = Math.ceil(DEPOSIT_SIGMA * 2.5);
 
@@ -42,6 +55,10 @@ const DEPOSIT_SPREAD = Math.ceil(DEPOSIT_SIGMA * 2.5);
  * По умолчанию — цвет осадков (первый цвет палитры). У ковра из картинок цвет задать нельзя — он рисуется спрайтами частиц.
  * @property {number} [opacity] Прозрачность покрова: 1 — непрозрачен, 0.5 — вполовину прозрачен. Конечные значения обрезаются
  * до 0…1, всё остальное — как 1. По умолчанию 1.
+ * @property {number} [depositScale] Масштаб вклада частицы в покров: меньше 1 - бугорки от частиц мельче, покров растёт
+ * медленнее, а с автоматическим таянием (meltRate не задан) и тает медленнее - барханы не «кипят». Крыши settleOn
+ * по умолчанию берут 0.5: на тонкой крыше бугорок обычного размера - половина всей крыши. Конечные значения от 0,
+ * всё остальное - как 1. По умолчанию 1.
  */
 
 /**
@@ -58,6 +75,7 @@ const DEPOSIT_SPREAD = Math.ceil(DEPOSIT_SIGMA * 2.5);
  * @property {(context: CanvasRenderingContext2D, width: number, height: number, defaultColor: string) => void} render Нарисовать покров вдоль нижнего края слоя; defaultColor — цвет осадков, если у покрова свой не задан.
  * @property {() => boolean} isEmpty Есть ли на покрове снег.
  * @property {(width: number) => void} resize Подогнать покров под новую ширину экрана, сохранив осевший снег.
+ * @property {() => import('./particle.js').ShakeOffParticle[]} shakeOff Отдать осевший снег патчами частиц и очиститься (см. FallSurface.shakeOff).
  */
 
 /**
@@ -86,6 +104,9 @@ export const createSnowSurface = (width, params = {}) => {
 
 	/** Прозрачность покрова. */
 	let opacity = resolveOpacity(params.opacity);
+
+	/** Масштаб вклада частицы в покров. */
+	let depositScale = resolveDepositScale(params.depositScale);
 
 	/** Толщина снега по колонкам, px. */
 	let heights = new Float32Array(Math.max(1, Math.round(width)));
@@ -139,14 +160,17 @@ export const createSnowSurface = (width, params = {}) => {
 			return;
 		}
 
+		// Вклад частицы с учётом масштаба: бугорок и приход считаем от одной величины, чтобы таяние оставалось
+		// пропорционально приходу при любом масштабе
+		const gain      = (size * DEPOSIT_GAIN * depositScale);
 		const center    = getColumn(x);
 		const feedback  = (DEPOSIT_FEEDBACK * (heights[center] / maxHeight));
-		const amplitude = (size * DEPOSIT_GAIN * (1 + feedback));
+		const amplitude = (gain * (1 + feedback));
 		const from      = Math.max(0, (center - DEPOSIT_SPREAD));
 		const to        = Math.min((heights.length - 1), (center + DEPOSIT_SPREAD));
 
 		// Приход считаем без обратной связи — по «чистому» объёму снежинки, иначе барханы задушат таянием сами себя
-		pendingArea += (size * DEPOSIT_GAIN * DEPOSIT_UNIT_AREA);
+		pendingArea += (gain * DEPOSIT_UNIT_AREA);
 
 		for (let column = from; column <= to; column++) {
 			const distance = ((column - center) / DEPOSIT_SIGMA);
@@ -166,6 +190,7 @@ export const createSnowSurface = (width, params = {}) => {
 		meltRate            = (undefined === newParams.meltRate ? null : Math.max(0, newParams.meltRate));
 		color               = (undefined === newParams.color ? null : newParams.color);
 		opacity             = resolveOpacity(newParams.opacity);
+		depositScale        = resolveDepositScale(newParams.depositScale);
 		depthGradient       = null;
 		depthGradientHeight = -1;
 	};
@@ -226,6 +251,38 @@ export const createSnowSurface = (width, params = {}) => {
 		}
 
 		return true;
+	};
+
+	/**
+	 * Отдать осевший снег патчами частиц и очиститься: снежный покров - высоты, а не частицы, поэтому частица
+	 * рождается на каждые SHAKE_STEP px колонки с заметной толщиной. Локальные координаты: x - колонка,
+	 * y от верха платформы (низ - начало покрова) вверх - отрицательный: середина толщины.
+	 *
+	 * @returns {import('./particle.js').ShakeOffParticle[]}
+	 */
+	const shakeOff = () => {
+		/** @type {import('./particle.js').ShakeOffParticle[]} */
+		const patches = [];
+
+		for (let column = 0; column < heights.length; column += SHAKE_STEP) {
+			const height = heights[column];
+
+			if (SHAKE_MIN_HEIGHT > height) {
+				continue;
+			}
+
+			patches.push({
+				x:       column,
+				y:       (-height / 2),
+				radius:  Math.min(SHAKE_RADIUS_MAX, Math.max(SHAKE_RADIUS_MIN, (height * SHAKE_RADIUS_GAIN))),
+				opacity: 1,
+			});
+		}
+
+		heights.fill(0);
+		pendingArea = 0;
+
+		return patches;
 	};
 
 	/**
@@ -308,5 +365,6 @@ export const createSnowSurface = (width, params = {}) => {
 		render,
 		isEmpty,
 		resize,
+		shakeOff,
 	};
 };

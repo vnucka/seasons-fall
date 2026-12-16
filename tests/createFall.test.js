@@ -1,7 +1,7 @@
 import {afterEach, beforeEach, describe, expect, test, vi} from 'vitest';
 import {createFall} from '../src/createFall.js';
-import {MAX_COUNT} from '../src/particle.js';
-import {getCanvas, getLastContext, installBrowserMocks, runFrame, runFrames, setBoxes, setViewportSize} from './helpers.js';
+import {MAX_COUNT, moveFallingParticle} from '../src/particle.js';
+import {getCanvas, getLastContext, installBrowserMocks, isLoopRunning, runFrame, runFrames, setBoxes, setViewportSize} from './helpers.js';
 
 /** Параметры вида-двойника по умолчанию. */
 const KIND_DEFAULTS = {minSize: 2, maxSize: 6, minSpeed: 20, maxSpeed: 60, wind: 15, color: '#ffffff', zIndex: 1000};
@@ -218,7 +218,7 @@ describe('fall layer (a custom kind)', () => {
 			runFrame(32);
 
 			expect(kind.moveParticle).toHaveBeenCalledTimes(3);
-			expect(kind.moveParticle).toHaveBeenCalledWith(expect.anything(), 0.032, expect.any(Number), 1280, 720, true, null);
+			expect(kind.moveParticle).toHaveBeenCalledWith(expect.anything(), 0.032, expect.any(Number), 1280, 720, true, null, []);
 		});
 
 		test('Applies a new multiplier from update() on the next frame', () => {
@@ -231,7 +231,7 @@ describe('fall layer (a custom kind)', () => {
 			kind.moveParticle.mockClear();
 			runFrame(32);
 
-			expect(kind.moveParticle).toHaveBeenCalledWith(expect.anything(), 0.008, expect.any(Number), 1280, 720, true, null);
+			expect(kind.moveParticle).toHaveBeenCalledWith(expect.anything(), 0.008, expect.any(Number), 1280, 720, true, null, []);
 		});
 
 		test.each([0, -2, Number.NaN, Number.POSITIVE_INFINITY])('Treats the multiplier %p as 1', (multiplier) => {
@@ -271,7 +271,7 @@ describe('fall layer (a custom kind)', () => {
 			surface.melt.mockClear();
 			runFrame(32);
 
-			expect(kind.moveParticle).toHaveBeenCalledWith(expect.anything(), 0.048, expect.any(Number), 1280, 720, true, surface);
+			expect(kind.moveParticle).toHaveBeenCalledWith(expect.anything(), 0.048, expect.any(Number), 1280, 720, true, surface, []);
 			expect(surface.melt).toHaveBeenCalledTimes(1);
 			expect(surface.melt).toHaveBeenCalledWith(0.016, false);
 		});
@@ -800,7 +800,7 @@ describe('fall layer (a custom kind)', () => {
 
 			expect(kind.createSurface).toHaveBeenCalledTimes(1);
 			expect(kind.createSurface).toHaveBeenCalledWith(1280, {maxHeight: 30});
-			expect(kind.moveParticle).toHaveBeenLastCalledWith(expect.anything(), 0, expect.any(Number), 1280, 720, true, surface);
+			expect(kind.moveParticle).toHaveBeenLastCalledWith(expect.anything(), 0, expect.any(Number), 1280, 720, true, surface, []);
 			expect(surface.render).toHaveBeenCalledTimes(1);
 			expect(surface.render).toHaveBeenCalledWith(expect.anything(), 1280, 720, ['#ffffff'], 1);
 		});
@@ -818,7 +818,7 @@ describe('fall layer (a custom kind)', () => {
 			kind.moveParticle.mockClear();
 			runFrame(32);
 
-			expect(kind.moveParticle).toHaveBeenLastCalledWith(expect.anything(), 0.016, expect.any(Number), 1280, 720, true, null);
+			expect(kind.moveParticle).toHaveBeenLastCalledWith(expect.anything(), 0.016, expect.any(Number), 1280, 720, true, null, []);
 		});
 
 		test('Reconfigures the existing surface instead of recreating it', () => {
@@ -1099,6 +1099,359 @@ describe('fall layer (a custom kind)', () => {
 			expect(disconnectSpy).toHaveBeenCalledTimes(1);
 
 			disconnectSpy.mockRestore();
+		});
+	});
+
+	describe('settleOn', () => {
+		/** Создать элемент-платформу с заданными границами. */
+		const createRoofed = (id, box) => {
+			const element = document.createElement('div');
+
+			element.id = id;
+			document.body.appendChild(element);
+			setBoxes(element, box);
+
+			return element;
+		};
+
+		/** Создать покров-крышу со шпионами: пуст по умолчанию, чтобы не держать слой после finish. */
+		const createRoof = () => {
+			return {
+				getHeight: vi.fn(() => 0),
+				deposit:   vi.fn(),
+				update:    vi.fn(),
+				melt:      vi.fn(),
+				render:    vi.fn(),
+				isEmpty:   vi.fn(() => true),
+				resize:    vi.fn(),
+				shakeOff:  vi.fn(() => []),
+			};
+		};
+
+		test('Builds a roof cover per element with platform defaults', () => {
+			const kind = createKind();
+			const roof = createRoof();
+
+			kind.createSurface = vi.fn(() => roof);
+
+			createRoofed('card', {left: 0, top: 200, right: 300, bottom: 400});
+
+			createFall(kind, {count: 1, settleOn: '#card'}).start();
+			runFrame(16);
+
+			// Крыша тоньше земли (10 px) и с мелким вкладом; таяние - по приходу снега, как у земляного покрова
+			expect(kind.createSurface).toHaveBeenCalledWith(300, {maxHeight: 10, depositScale: 0.5});
+		});
+
+		test('Passes only resting platforms to the kind: calmSeconds gates the landing', () => {
+			const kind = createKind();
+
+			kind.createSurface = vi.fn(createRoof);
+
+			createRoofed('card', {left: 0, top: 200, right: 300, bottom: 400});
+
+			createFall(kind, {count: 1, settleOn: '#card'}).start();
+			runFrame(16);
+
+			// Свежая платформа ещё не выстояла паузу покоя
+			expect(kind.moveParticle).toHaveBeenLastCalledWith(expect.anything(), 0, expect.any(Number), 1280, 720, true, null, []);
+
+			runFrames(250, 16, 16);
+
+			const resting = kind.moveParticle.mock.calls.at(-1)[7];
+
+			expect(resting).toHaveLength(1);
+			expect(resting[0]).toMatchObject({left: 0, top: 200, width: 300});
+		});
+
+		test('A flake lands on the rested roof and leaves its deposit there', () => {
+			const kind = createKind();
+			const roof = createRoof();
+
+			kind.createSurface = vi.fn(() => roof);
+			kind.moveParticle  = vi.fn(moveFallingParticle);
+
+			createRoofed('card', {left: 0, top: 300, right: 300, bottom: 500});
+
+			// Частица стартует с y = 100 и падает на 50 px/с: крышу на y = 300 она достигает за ~4 с, позже паузы покоя
+			createFall(kind, {count: 1, settleOn: '#card'}).start();
+			runFrames(400, 16);
+
+			expect(roof.deposit).toHaveBeenCalledTimes(1);
+			expect(roof.deposit).toHaveBeenCalledWith(expect.any(Number), expect.objectContaining({radius: 3}));
+		});
+
+		test('A flake flies through a moving roof: no landing during calmSeconds', () => {
+			const kind = createKind();
+			const roof = createRoof();
+
+			kind.createSurface = vi.fn(() => roof);
+			kind.moveParticle  = vi.fn(moveFallingParticle);
+
+			const card = createRoofed('card', {left: 0, top: 300, right: 300, bottom: 500});
+
+			createFall(kind, {count: 1, settleOn: '#card'}).start();
+
+			for (let frame = 1; frame <= 200; frame++) {
+				// Элемент едет вниз, как при прокрутке: платформа никогда не стоит на месте
+				setBoxes(card, {left: 0, top: (300 + frame), right: 300, bottom: (500 + frame)});
+				runFrame(frame * 16);
+			}
+
+			expect(roof.deposit).not.toHaveBeenCalled();
+		});
+
+		test('An element leaving its position shakes the roof into debris that renders over the layer', () => {
+			const kind = createKind();
+			const roof = createRoof();
+
+			kind.createSurface = vi.fn(() => roof);
+
+			const card = createRoofed('card', {left: 0, top: 200, right: 300, bottom: 400});
+
+			createFall(kind, {count: 1, settleOn: '#card'}).start();
+			runFrames(10, 16);
+
+			roof.shakeOff.mockReturnValue([{x: 10, y: -2, radius: 2, opacity: 1}]);
+
+			setBoxes(card, {left: 0, top: 400, right: 300, bottom: 600});
+
+			kind.renderParticles.mockClear();
+			runFrame(176);
+
+			// Второй вызов отрисовки - стрях: частица вида с патчем платформы и импульсом разлёта
+			const debris = kind.renderParticles.mock.calls.at(-1)[1];
+
+			expect(debris).toHaveLength(1);
+			// x уже сдвинут импульсом разлёта за первый кадр, y ещё на месте: vy стряха не подкидывает
+			expect(debris[0]).toMatchObject({y: 198, radius: 2, opacity: 1});
+			expect(Math.abs(debris[0].vx)).toBeLessThanOrEqual(80);
+		});
+
+		test('Debris rains down, marks the ground and disappears', () => {
+			const kind  = createKind();
+			const roof  = createRoof();
+			const ground = createSurface();
+
+			// createSurface общий: ширина 300 - крыша, ширина слоя - земля
+			kind.createSurface = vi.fn((width) => (300 === width ? roof : ground));
+			kind.moveParticle  = vi.fn(moveFallingParticle);
+
+			const card = createRoofed('card', {left: 0, top: 200, right: 300, bottom: 400});
+
+			createFall(kind, {count: 1, settle: true, settleOn: '#card'}).start();
+			runFrames(10, 16);
+
+			ground.deposit.mockClear();
+			roof.shakeOff.mockReturnValue([{x: 10, y: -2, radius: 2, opacity: 1}]);
+
+			setBoxes(card, {left: 0, top: -200, right: 300, bottom: 0});
+			runFrames(1200, 16, 160);
+
+			// Стрях долетает до земли и оставляет на ней свой вклад - и сам исчезает
+			expect(ground.deposit).toHaveBeenCalledWith(expect.any(Number), expect.objectContaining({radius: 2}));
+
+			const lastFrame = kind.renderParticles.mock.calls.at(-1)[1];
+
+			expect(lastFrame.some((particle) => (2 === particle.radius))).toBe(false);
+		});
+
+		test('Debris lands on a lower rested roof on its way down', () => {
+			const kind   = createKind();
+			const upper  = createRoof();
+			const lower  = createRoof();
+
+			// createSurface общий: ширина 300 - верхняя крыша, 400 - нижняя
+			kind.createSurface = vi.fn((width) => (300 === width ? upper : lower));
+			kind.moveParticle  = vi.fn(moveFallingParticle);
+
+			const top = createRoofed('top', {left: 0, top: 200, right: 300, bottom: 300});
+
+			createRoofed('bottom', {left: 0, top: 400, right: 400, bottom: 500});
+
+			createFall(kind, {count: 1, settleOn: ['#top', '#bottom']}).start();
+
+			// Обе крыши выстаивают паузу покоя
+			runFrames(250, 16, 16);
+
+			upper.deposit.mockClear();
+			lower.deposit.mockClear();
+			upper.shakeOff.mockReturnValue([{x: 150, y: -2, radius: 2, opacity: 1}]);
+
+			setBoxes(top, {left: 1000, top: 200, right: 1300, bottom: 300});
+			runFrames(350, 16, 4016);
+
+			// Стрях долетел до нижней крыши и оставил на ней вклад (радиус 2 - у обычных частиц 3)
+			expect(lower.deposit).toHaveBeenCalledWith(expect.any(Number), expect.objectContaining({radius: 2}));
+		});
+
+		test('Over the cap the shake takes every k-th patch: the whole roof width still crumbles', () => {
+			const kind = createKind();
+			const roof = createRoof();
+
+			kind.createSurface = vi.fn(() => roof);
+
+			// Широкая крыша: 480 колонок с шагом 4 - 480 патчей, вдвое больше капа
+			const card = createRoofed('card', {left: 0, top: 200, right: 480, bottom: 400});
+
+			createFall(kind, {count: 1, settleOn: '#card'}).start();
+			runFrames(10, 16);
+
+			roof.shakeOff.mockReturnValue(Array.from({length: 480}, (_, index) => ({x: index, y: -2, radius: 1, opacity: 1})));
+
+			kind.renderParticles.mockClear();
+			setBoxes(card, {left: 0, top: 2000, right: 480, bottom: 2200});
+			runFrame(176);
+
+			const debris = kind.renderParticles.mock.calls.at(-1)[1];
+
+			// Кап на месте, но взяты каждый второй: первые два - с левого края (импульс сдвигает на пару px),
+			// последний - с правого: снег сыплется по всей ширине, а не только с левого края
+			expect(debris).toHaveLength(240);
+			expect(debris[0].x).toBeLessThan(3);
+			expect(debris[1].x).toBeLessThan(5);
+			expect(debris.at(-1).x).toBeGreaterThan(470);
+		});
+
+		test('update({settleOn}) with other selectors shakes the old roofs into debris', () => {
+			const kind = createKind();
+			const roof = createRoof();
+
+			kind.createSurface = vi.fn(() => roof);
+
+			createRoofed('card', {left: 0, top: 200, right: 300, bottom: 400});
+
+			const fall = createFall(kind, {count: 1, settleOn: '#card'});
+
+			fall.start();
+			runFrames(10, 16);
+
+			roof.shakeOff.mockReturnValue([{x: 10, y: -2, radius: 2, opacity: 1}]);
+
+			kind.renderParticles.mockClear();
+			fall.update({settleOn: '#other'});
+			runFrame(176);
+
+			const debris = kind.renderParticles.mock.calls.at(-1)[1];
+
+			expect(debris).toHaveLength(1);
+			expect(debris[0]).toMatchObject({y: 198, radius: 2});
+		});
+
+		test('update({settleOn: null}) turns the roofs off without throwing', () => {
+			const kind = createKind();
+
+			kind.createSurface = vi.fn(createRoof);
+
+			createRoofed('card', {left: 0, top: 200, right: 300, bottom: 400});
+
+			const fall = createFall(kind, {count: 1, settleOn: '#card'});
+
+			fall.start();
+			runFrame(16);
+
+			expect(kind.createSurface).toHaveBeenCalledTimes(1);
+
+			expect(() => {
+				fall.update({settleOn: null});
+			}).not.toThrow();
+
+			runFrame(32);
+
+			expect(kind.moveParticle.mock.calls.at(-1)[7]).toEqual([]);
+		});
+
+		test('finish() melts the roofs and the layer waits for them to clear', () => {
+			const kind = createKind();
+			const roof = createRoof();
+
+			roof.isEmpty.mockReturnValue(false);
+
+			kind.createSurface = vi.fn(() => roof);
+			kind.moveParticle  = vi.fn(moveFallingParticle);
+
+			createRoofed('card', {left: 0, top: 300, right: 300, bottom: 500});
+
+			const fall = createFall(kind, {count: 1, settleOn: '#card'});
+
+			fall.start();
+			runFrame(16);
+			fall.finish();
+			runFrame(32);
+
+			// Крышу топит и завершение: melt с флагом isFinishing
+			expect(roof.melt).toHaveBeenLastCalledWith(expect.any(Number), true, 1.2);
+
+			// Слой стоит, пока на крыше снег, хотя частиц уже нет в пуле возрождения
+			expect(isLoopRunning()).toBe(true);
+
+			roof.isEmpty.mockReturnValue(true);
+			runFrames(1000, 16, 32);
+
+			// Частицы улетели, крыши пусты - слой завершился сам
+			expect(isLoopRunning()).toBe(false);
+		});
+
+		test('update({settleOn}) starts and stops the roofs on the fly', () => {
+			const kind = createKind();
+			const roof = createRoof();
+
+			kind.createSurface = vi.fn(() => roof);
+
+			createRoofed('card', {left: 0, top: 200, right: 300, bottom: 400});
+
+			const fall = createFall(kind, {count: 1});
+
+			fall.start();
+			runFrame(16);
+
+			expect(kind.createSurface).not.toHaveBeenCalled();
+
+			fall.update({settleOn: '#card'});
+			runFrame(32);
+
+			expect(kind.createSurface).toHaveBeenCalledWith(300, {maxHeight: 10, depositScale: 0.5});
+
+			// Смена селекторов сбрасывает крыши: новые элементы - новые пустые крыши
+			const second = createRoof();
+
+			kind.createSurface.mockReturnValue(second);
+
+			fall.update({settleOn: '#other'});
+			runFrame(48);
+
+			roof.update.mockClear();
+			runFrame(64);
+
+			expect(second.update).not.toHaveBeenCalled();
+			expect(roof.update).not.toHaveBeenCalled();
+		});
+
+		test('settleOn renders roofs after the exclusion erase and re-erases foreign holes', () => {
+			const kind = createKind();
+			const roof = createRoof();
+
+			kind.createSurface = vi.fn(() => roof);
+
+			roof.isEmpty.mockReturnValue(false);
+
+			createRoofed('card', {left: 0, top: 200, right: 300, bottom: 400});
+			createRoofed('modal', {left: 400, top: 100, right: 700, bottom: 300});
+
+			createFall(kind, {count: 1, settleOn: '#card', exclude: ['#card', '#modal']}).start();
+			runFrame(16);
+
+			const context = getLastContext();
+
+			// Дырка чужого элемента вытерта дважды: до крыши и после неё
+			const modalErasures = context.clearRect.mock.calls.filter(([x]) => (399 === x));
+
+			expect(modalErasures).toHaveLength(2);
+
+			// Своя крыша остаётся: дырка своего элемента вытирается один раз
+			const ownErasures = context.clearRect.mock.calls.filter(([x]) => (-1 === x));
+
+			expect(ownErasures).toHaveLength(1);
 		});
 	});
 });

@@ -409,7 +409,7 @@ describe('shape core', () => {
 		 *
 		 * @param {object} [overrides]
 		 */
-		const createLanding = (overrides = {}) => ({x: 500, y: 719, radius: 8, size: 16, speed: 100, opacity: 0.8, colorIndex: 1, shape: 'slim', ...overrides});
+		const createLanding = (overrides = {}) => ({x: 500, y: 719, radius: 8, size: 16, speed: 100, opacity: 0.8, colorIndex: 1, shape: 'slim', rotation: (Math.PI / 2), flip: -0.8, ...overrides});
 
 		test('A settled particle grows the carpet and is drawn with its own outline', () => {
 			const carpet = createShapeCarpet(1000, {}, TRACERS);
@@ -421,6 +421,10 @@ describe('shape core', () => {
 			expect(carpet.isEmpty()).toBe(false);
 			// Бугорок в центре колонки: вклад частицы 1.4 × коэффициент рельефа 1.5
 			expect(carpet.getHeight(500)).toBeCloseTo(2.1, 5);
+
+			// Довести посадку до позы покоя, не растапливая ковёр
+			carpet.update({meltRate: 0});
+			carpet.melt(1, false);
 
 			carpet.render(context, 1000, 720, ['#ffffff', '#ff0000']);
 
@@ -466,6 +470,10 @@ describe('shape core', () => {
 			for (let i = 0; i < 20; i++) {
 				carpet.deposit(500, createLanding());
 			}
+
+			// Довести посадку до позы покоя, не растапливая ковёр
+			carpet.update({meltRate: 0});
+			carpet.melt(1, false);
 
 			carpet.render(context, 1000, 720, ['#ffffff', '#ff0000']);
 

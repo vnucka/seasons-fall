@@ -30,8 +30,17 @@ const createLeaf = (overrides = {}) => {
 		opacity:    0.8,
 		colorIndex: 2,
 		shape:      'oval',
+		// Посадочная поза при Math.random 0.5 совпадает с позой покоя: позы в существующих тестах не меняются
+		rotation:   (Math.PI / 2),
+		flip:       -0.8,
 		...overrides,
 	};
+};
+
+/** Довести посадку: доезд из посадочной позы в позу покоя завершён, ковёр при этом не тает. */
+const rest = (carpet) => {
+	carpet.update({meltRate: 0});
+	carpet.melt(1, false);
 };
 
 describe('leaf carpet', () => {
@@ -69,11 +78,24 @@ describe('leaf carpet', () => {
 		expect(carpet.getHeight(100)).toBeCloseTo(0, 10);
 	});
 
+	test('depositScale makes every contribution thinner: a roof carpet grows at half speed', () => {
+		const full = createLeafCarpet(1000, {meltRate: 0});
+		const roof = createLeafCarpet(1000, {meltRate: 0, depositScale: 0.5});
+
+		full.deposit(500, createLeaf());
+		roof.deposit(500, createLeaf());
+
+		// Крыше (settleOn) вклад вдвое мельче: 1.4 × 1.5 × 0.5
+		expect(full.getHeight(500)).toBeCloseTo(2.1, 5);
+		expect(roof.getHeight(500)).toBeCloseTo(1.05, 5);
+	});
+
 	test('Draws the settled leaf lying on the carpet in its palette color', () => {
 		const carpet = createLeafCarpet(1000);
 
 		carpet.deposit(500, createLeaf());
 
+		rest(carpet);
 		carpet.render(context, 1000, HEIGHT, PALETTE);
 
 		expect(context.translate).toHaveBeenCalledTimes(1);
@@ -114,8 +136,90 @@ describe('leaf carpet', () => {
 
 		carpet.render(context, 1000, HEIGHT, PALETTE);
 
-		// Прозрачность легшего листа 0.8, ковра — 0.5
+		// Прозрачность легшего листа 0.8, ковра - 0.5
 		expect(context.globalAlpha).toBeCloseTo(0.4, 10);
+	});
+
+	test('A fresh leaf on a thin roof cover is opaque: it fades while sinking, not the moment it lands', () => {
+		const carpet = createLeafCarpet(1000, {maxHeight: 10, depositScale: 0.5, meltRate: 1});
+
+		carpet.deposit(500, createLeaf({opacity: 1}));
+		carpet.render(context, 1000, HEIGHT, PALETTE);
+
+		// На тонкой крыше колонка в момент посадки меньше общей зоны затухания: лист был бы полупрозрачным сразу
+		expect(context.globalAlpha).toBeCloseTo(1, 10);
+
+		const [leaf] = carpet.shakeOff();
+
+		carpet.deposit(500, createLeaf({opacity: 1}));
+		carpet.melt((leaf.top - (leaf.fadeHeight / 2)), false);
+		carpet.render(context, 1000, HEIGHT, PALETTE);
+
+		// Погружение в землю затухание сохранило: опустился на половину зоны - полупрозрачен
+		expect(context.globalAlpha).toBeCloseTo(0.5, 5);
+	});
+
+	test('A fresh leaf eases from its falling pose into lying down instead of snapping to it', () => {
+		const carpet = createLeafCarpet(1000, {meltRate: 0});
+
+		carpet.deposit(500, createLeaf({rotation: 2.6, flip: 0.2}));
+		carpet.render(context, 1000, HEIGHT, PALETTE);
+
+		// Первый кадр после посадки - та же поза, что была в падении: никакого щелчка
+		expect(context.rotate).toHaveBeenLastCalledWith(2.6);
+
+		// Половина доезда (0.15 из 0.3 с): без своей скорости поле прошло половину пути - плавный разгон, плавное торможение
+		carpet.melt(0.15, false);
+		carpet.render(context, 1000, HEIGHT, PALETTE);
+
+		expect(context.rotate).toHaveBeenLastCalledWith(expect.closeTo(2.6 + (((Math.PI / 2) - 2.6) / 2), 6));
+
+		carpet.melt(0.2, false);
+		carpet.render(context, 1000, HEIGHT, PALETTE);
+
+		// Доехал: обычная поза покоя, той же стороной, какой частица коснулась ковра
+		expect(context.rotate).toHaveBeenLastCalledWith(expect.closeTo(Math.PI / 2, 6));
+
+		const [patch] = carpet.shakeOff();
+
+		expect(patch).toMatchObject({flip: 0.8, groundSink: 0.15});
+		// Доезд - внутреннее ковра: в стрях уходит только поза частицы
+		expect(patch).not.toHaveProperty('transition');
+	});
+
+	test('The arrival keeps the falling spin at the touch: the leaf rolls a little past its resting pose and settles back', () => {
+		const carpet = createLeafCarpet(1000, {meltRate: 0});
+		const angles = [];
+
+		/** Угол лежащего листа в текущем кадре. */
+		const readAngle = () => {
+			context.rotate.mockClear();
+			carpet.render(context, 1000, HEIGHT, PALETTE);
+
+			return context.rotate.mock.calls[0][0];
+		};
+
+		// Посадочная поза совпадает с позой покоя (Math.random 0.5), лист вращается на 1 rad/с: едет только инерция
+		carpet.deposit(500, createLeaf({rotationSpeed: 1}));
+
+		// Первый кадр (1/60 с): поворот почти как у падающего листа, а не рывок в несколько раз быстрее
+		carpet.melt(1 / 60, false);
+
+		expect(readAngle()).toBeCloseTo((Math.PI / 2) + (1 / 60), 2);
+
+		for (let frame = 0; frame < 5; frame++) {
+			carpet.melt(1 / 60, false);
+			angles.push(readAngle());
+		}
+
+		// Проехал позу покоя по инерции: через 0.1 с дальше всего - на 15 % того, что лист проехал бы за время
+		// доезда с прежней скоростью
+		expect(angles.at(-1)).toBeCloseTo((Math.PI / 2) + (0.148 * 0.3), 2);
+
+		carpet.melt(1, false);
+
+		// И вернулся в неё: покой точный, без остатка
+		expect(readAngle()).toBeCloseTo(Math.PI / 2, 10);
 	});
 
 	test('update() restyles the carpet on the fly', () => {
@@ -151,6 +255,7 @@ describe('leaf carpet', () => {
 			carpet.deposit((i * 20), createLeaf({x: (i * 20)}));
 		}
 
+		rest(carpet);
 		carpet.render(context, 1000, HEIGHT, PALETTE);
 
 		expect(context.rotate).toHaveBeenCalledTimes(50);
@@ -217,6 +322,25 @@ describe('leaf carpet', () => {
 		expect(carpet.getHeight(31)).toBeGreaterThan(snow.getHeight(31));
 	});
 
+	test('The layer may ask for its own balance: a roof carpet melts by it instead of the carpet default', () => {
+		const carpet = createLeafCarpet(1000);
+		const snow   = createSnowSurface(1000, {maxHeight: 24});
+
+		for (let i = 0; i < 30; i++) {
+			carpet.deposit((i * 31), createLeaf({x: (i * 31)}));
+			snow.deposit((i * 31), 1.4);
+		}
+
+		// Слой передаёт коврому таянию любой баланс - величина таяния масштабируется ровно им: 1.2 против снежных 1.5
+		for (let frame = 0; frame < 120; frame++) {
+			expect(carpet.melt(1 / 60, false, 1.2)).toBeCloseTo((snow.melt(1 / 60, false) * (1.2 / 1.5)), 10);
+		}
+	});
+
+	test('The carpet asks for a much softer roof balance: sparse big leaves must not melt right after landing', () => {
+		expect(createLeafCarpet(1000).roofMeltBalance).toBe(0.5);
+	});
+
 	test('Without an explicit meltRate the carpet never melts slower than 0.04 px/s: with no fresh leaves it still goes away', () => {
 		const carpet = createLeafCarpet(1000);
 
@@ -278,6 +402,7 @@ describe('leaf carpet', () => {
 			carpet.deposit((100 + (i * STEP)), createLeaf({x: (100 + (i * STEP))}));
 		}
 
+		rest(carpet);
 		carpet.render(context, 21200, HEIGHT, PALETTE);
 
 		/** Листы колонки 10 снизу вверх. */
@@ -313,6 +438,7 @@ describe('leaf carpet', () => {
 			carpet.deposit(500, createLeaf());
 		}
 
+		rest(carpet);
 		carpet.render(context, 1000, HEIGHT, PALETTE);
 
 		// Ковёр в колонке полон и выше не растёт; лист вносит 1.4 px, которых ковёр не принял - колонка уплотняется на них
@@ -361,5 +487,31 @@ describe('leaf carpet', () => {
 
 		expect(context.translate).toHaveBeenCalledTimes(1);
 		expect(context.translate).toHaveBeenCalledWith(100, expect.any(Number));
+	});
+
+	test('shakeOff() hands every leaf over as a patch and empties the carpet', () => {
+		const carpet = createLeafCarpet(1000);
+
+		carpet.deposit(300, createLeaf({x: 300, shape: 'maple', colorIndex: 4}));
+		carpet.deposit(700, createLeaf({x: 700, opacity: 0.5}));
+
+		const patches = carpet.shakeOff();
+
+		expect(patches).toHaveLength(2);
+
+		const first = patches[0];
+
+		// Видовые поля лист несёт как есть; слой читает только положение, радиус и прозрачность
+		expect(first).toMatchObject({x: 300, shape: 'maple', colorIndex: 4, radius: 8, opacity: 0.8});
+		// y - от верха платформы вверх: лист лежал на высоте покрова, значит y отрицательный
+		expect(first.y).toBeLessThan(0);
+		expect(patches[1].opacity).toBe(0.5);
+
+		// Ковёр пуст: рисовать больше нечего, рельеф тоже очищен
+		expect(carpet.isEmpty()).toBe(true);
+
+		carpet.render(context, 1000, HEIGHT, PALETTE);
+
+		expect(context.translate).not.toHaveBeenCalled();
 	});
 });

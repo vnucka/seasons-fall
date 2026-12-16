@@ -4,9 +4,13 @@ export type FallParams = import("./particle.js").FallParams;
 export type KindDefaults = import("./particle.js").KindDefaults;
 export type FallDensity = import("./particle.js").FallDensity;
 export type FallSurface<T> = import("./particle.js").FallSurface<T>;
+export type Platform<T> = import("./particle.js").Platform<T>;
+export type ShakeOffParticle = import("./particle.js").ShakeOffParticle;
+export type Debris<T> = import("./particle.js").Debris<T>;
 export type SettleParams = import("./snowSurface.js").SettleParams;
 export type RandomWind = import("./wind.js").RandomWind;
 export type ExclusionTracker = import("./exclusion.js").ExclusionTracker;
+export type PlatformTracker<T> = import("./platforms.js").PlatformTracker<T>;
 /**
  * Интерфейс контроллера осадков (снегопада, листопада).
  */
@@ -75,9 +79,10 @@ export type FallKind<T> = {
      */
     createParticle: (width: number, height: number, params: FallParams, isStatic: boolean) => T;
     /**
-     * Сместить частицу на один кадр. false — частица покинула экран и не будет перерождена.
+     * Сместить частицу на один кадр. false — частица покинула экран и не будет перерождена. platforms - спокойные платформы
+     * кадра (settleOn): частица садится на пересечённую сверху вниз крышу; чужой вид без проброса платформ не оседает на них.
      */
-    moveParticle: (particle: T, deltaSeconds: number, wind: number, width: number, height: number, isSpawning: boolean, surface: FallSurface<T> | null) => boolean;
+    moveParticle: (particle: T, deltaSeconds: number, wind: number, width: number, height: number, isSpawning: boolean, surface: FallSurface<T> | null, platforms?: Platform<T>[]) => boolean;
     /**
      * Нарисовать
      * все частицы; цвет частицы — palette[particle.colorIndex % palette.length]; pixelRatio — плотность пикселей слоя

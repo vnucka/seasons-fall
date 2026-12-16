@@ -39,6 +39,7 @@ export const createContext = () => {
 		moveTo:               vi.fn(),
 		lineTo:               vi.fn(),
 		closePath:            vi.fn(),
+		rect:                 vi.fn(),
 		clip:                 vi.fn(),
 		fill:                 vi.fn(),
 		fillRect:             vi.fn(),

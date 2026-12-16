@@ -1,5 +1,5 @@
 import {afterEach, describe, expect, test, vi} from 'vitest';
-import {MAX_COUNT, moveFallingParticle, pickColorIndex, resolveColorPalette, resolveCount, resolveFps, resolveOpacity, resolvePixelRatio, resolveRange, resolveSpeedMultiplier, skipUndefinedParams} from '../src/particle.js';
+import {MAX_COUNT, moveFallingParticle, pickColorIndex, resolveColorPalette, resolveCount, resolveDepositScale, resolveFps, resolveOpacity, resolvePixelRatio, resolveRange, resolveSpeedMultiplier, skipUndefinedParams} from '../src/particle.js';
 
 /** Плотность для проверок: одна частица на 10 000 px², от 5 до 1000 штук. */
 const DENSITY = {particleArea: 10000, minCount: 5, maxCount: 1000};
@@ -193,6 +193,25 @@ describe('particle helpers', () => {
 			expect(resolveOpacity(Number.NaN)).toBe(1);
 			expect(resolveOpacity(Number.POSITIVE_INFINITY)).toBe(1);
 			expect(resolveOpacity(Number.NEGATIVE_INFINITY)).toBe(1);
+		});
+	});
+
+	describe('resolveDepositScale', () => {
+		test('Undefined means the kind contribution, unscaled', () => {
+			expect(resolveDepositScale(undefined)).toBe(1);
+		});
+
+		test('Finite values are used from 0 upwards: 0 seals the cover', () => {
+			expect(resolveDepositScale(0)).toBe(0);
+			expect(resolveDepositScale(0.5)).toBe(0.5);
+			expect(resolveDepositScale(3)).toBe(3);
+			expect(resolveDepositScale((-1))).toBe(0);
+		});
+
+		test('Non-finite values fall back to 1: a typo must not stop the snow', () => {
+			expect(resolveDepositScale(Number.NaN)).toBe(1);
+			expect(resolveDepositScale(Number.POSITIVE_INFINITY)).toBe(1);
+			expect(resolveDepositScale(Number.NEGATIVE_INFINITY)).toBe(1);
 		});
 	});
 

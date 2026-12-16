@@ -1,3 +1,5 @@
+import {resolveExclusionSelectors} from './exclusion.js';
+
 /** z-index слоя осадков по умолчанию: выше контента, ниже модальных окон. */
 export const DEFAULT_Z_INDEX = 1000;
 
@@ -21,6 +23,9 @@ const MAX_FPS = 120;
 
 /** Прозрачность слоя частиц по умолчанию: 1 — осадки непрозрачны. */
 const DEFAULT_OPACITY = 1;
+
+/** Масштаб вклада частицы в покров по умолчанию: 1 - как задано видом, без уменьшения. */
+const DEFAULT_DEPOSIT_SCALE = 1;
 
 /**
  * Максимальное количество частиц для явно заданного count. 2000 — это уже «пурга» снега и «лавина» листьев
@@ -96,6 +101,74 @@ export const hasDocument = () => {
  * @property {string|string[]} [exclude] CSS-селекторы элементов, над которыми осадки не рисуются: один селектор либо массив.
  * Прямоугольники измеряются каждый кадр, поэтому области следуют за элементами при любом скролле и ресайзе. Ненайденные
  * элементы и некорректные селекторы игнорируются. По умолчанию выключено: слой рисуется по всему экрану. Меняется на лету.
+ * @property {string|string[]|SettleOnParams} [settleOn] CSS-селекторы элементов, на которых оседают частицы («крыша»):
+ * один селектор либо массив, либо объект с настройками (см. SettleOnParams). Снег копится на верхнем крае элемента,
+ * а когда элемент сдвигается (скролл, layout, анимация) - крыша срывается частицами и падает вниз; после паузы покоя
+ * копится заново. Работает вместе с settle и без него; до `maxHeight` (по умолчанию 10 px), тает по приходу снега,
+ * как земляной покров, - оттого остаётся барханами, а не ровной полосой. У вида без покрова (createSurface не задан)
+ * параметр ни на что не влияет. Меняется на лету.
+ */
+
+/**
+ * Интерфейс настроек оседания на элементы (параметр settleOn): настройки покрова (см. SettleParams)
+ * плюс селекторы элементов и пауза покоя.
+ *
+ * Покров платформы по умолчанию тоньше земляного (maxHeight 10 px) и принимает вклад частиц вдвое мельче (depositScale 0.5),
+ * а тает по приходу снега, как и он, только мягче (meltRate подбирается сам): крыша держится барханами, пока идут осадки,
+ * и не «кипит» волнами; meltRate 0 - не тает до завершения (finish).
+ *
+ * @typedef {Object} SettleOnParams
+ * @property {string|string[]} selectors CSS-селекторы элементов-платформ: один селектор либо массив.
+ * @property {number} [calmSeconds] Секунды покоя элемента, после которых на нём начинает копиться крыша:
+ * пока элемент движется (скролл, layout, анимация), частицы платформу пролетают. По умолчанию 3.
+ * @property {number} [maxHeight] Максимальная высота крыши, px (см. SettleParams.maxHeight). По умолчанию 10.
+ * @property {number} [meltRate] Скорость таяния крыши, px/с (см. SettleParams.meltRate). По умолчанию подбирается сама -
+ * по приходу снега, как у земляного покрова: крыша остаётся барханами, а не выравнивается в полосу. 0 - не тает до finish.
+ * @property {string} [color] Цвет крыши (см. SettleParams.color). По умолчанию - цвет осадков.
+ * @property {number} [opacity] Прозрачность крыши (см. SettleParams.opacity). По умолчанию 1.
+ * @property {number} [depositScale] Масштаб вклада частицы в крышу (см. SettleParams.depositScale). По умолчанию 0.5:
+ * на тонкой крыше бугорок обычного размера - половина всей крыши, и рельеф «кипит»; с мелким вкладом крыша спокойна.
+ */
+
+/**
+ * Интерфейс платформы - «крыши» элемента, на которую оседают частицы (параметр settleOn).
+ * Позиция - в координатах слоя, поверхность - в локальных координатах платформы (колонки от 0 до width,
+ * верх крыши на y = 0, снег над крышей - с отрицательным y).
+ *
+ * @template T Частица вида, оседающая на платформе.
+ *
+ * @typedef {Object} Platform
+ * @property {number} left Левый край, px.
+ * @property {number} top Верхний край («крыша»), px.
+ * @property {number} width Ширина, px: число колонок покрова.
+ * @property {Element} element Элемент, с которого взята позиция.
+ * @property {number} maxHeight Максимальная высота крыши, px: смещение при отрисовке.
+ * @property {number} radiusLeft Скругление левого верхнего угла элемента, px: посадка клэмпится к прямому участку.
+ * @property {number} radiusRight Скругление правого верхнего угла, px.
+ * @property {number} stableSince Секунда слоя, с которой платформа стоит на этом месте (для паузы покоя).
+ * @property {FallSurface<T>} surface Покров платформы: тот же, что у земли, но платформы ширины элемента.
+ * @property {number} meltBalance Баланс автоматического таяния крыши: тот, что попросил покров (roofMeltBalance),
+ * либо трекерский; трекер передаёт его в surface.melt.
+ */
+
+/**
+ * Патч осевшей частицы, которым покров отдаёт своё содержимое при стряхивании (FallSurface.shakeOff):
+ * набор полей для kind.createParticle в локальных координатах платформы (x от 0 до width, y от верха крыши).
+ * Слою нужны только эти поля; остальные - поля вида (силуэт, картинка, поворот).
+ *
+ * @typedef {Object} ShakeOffParticle
+ * @property {number} x Позиция по горизонтали, px.
+ * @property {number} y Позиция по вертикали от верха платформы, px: отрицательная - над крышей.
+ * @property {number} radius Радиус частицы, px.
+ * @property {number} opacity Прозрачность частицы.
+ */
+
+/**
+ * Стрях с платформы: частица с импульсом, летящая по физике осадков плюс затухающий толчок.
+ *
+ * @template T Частица вида.
+ *
+ * @typedef {T & {vx: number, vy: number}} Debris
  */
 
 /**
@@ -130,12 +203,19 @@ export const hasDocument = () => {
  * @property {(x: number) => number} getHeight Толщина покрова в колонке x, px.
  * @property {(x: number, particle: T) => void} deposit Частица осела в колонке x: оставить на покрове свой вклад.
  * @property {(params: import('./snowSurface.js').SettleParams) => void} update Заменить настройки оседания (не заданные — по умолчанию).
- * @property {(deltaSeconds: number, isFinishing: boolean) => void} melt Уменьшиться за deltaSeconds; когда осадки закончились (isFinishing), покров тает быстрее.
+ * @property {(deltaSeconds: number, isFinishing: boolean, balance?: number) => void} melt Уменьшиться за deltaSeconds; когда осадки закончились (isFinishing), покров тает быстрее.
+ * balance - во сколько раз автоматическое таяние сильнее прихода частиц (крыши settleOn тают мягче земляного покрова).
+ * @property {number} [roofMeltBalance] Баланс автоматического таяния на крыше settleOn, который просит материал
+ * покрова: трекер передаёт его в melt вместо своего. Не задан - трекерский (у снега барханы держит именно он;
+ * ковру нужно гораздо мягче - см. carpet.js).
  * @property {(context: CanvasRenderingContext2D, width: number, height: number, palette: string[], pixelRatio: number) => void} render Нарисовать
  * покров вдоль нижнего края слоя; pixelRatio — плотность пикселей слоя (1 — CSS-пиксели, 2 — Retina): нужна покрову
  * из картинок, чтобы подобрать спрайты, покровам из путей — нет.
  * @property {() => boolean} isEmpty Есть ли на покрове осадки.
  * @property {(width: number) => void} resize Подогнать покров под новую ширину экрана, сохранив осевшее.
+ * @property {(() => ShakeOffParticle[])|undefined} [shakeOff] Отдать осевшее патчами частиц (в локальных координатах
+ * поверхности) и очиститься: пользуется слой, когда владельца поверхности больше нет на её месте (сдвиг платформы
+ * settleOn). Чужие покровы могут не иметь метода - тогда осевшее просто теряется.
  */
 
 /**
@@ -219,6 +299,20 @@ export const resolveOpacity = (opacity) => {
 };
 
 /**
+ * Привести масштаб вклада частицы в покров (SettleParams.depositScale) к допустимому: конечные значения - от 0
+ * (0 - покров не принимает снег), всё остальное (не задано, NaN, бесконечность) - как 1, чтобы покров не исчез от опечатки.
+ *
+ * @param {number|undefined} scale
+ *
+ * @returns {number}
+ */
+export const resolveDepositScale = (scale) => {
+	const value = (scale ?? DEFAULT_DEPOSIT_SCALE);
+
+	return (Number.isFinite(value) ? Math.max(value, 0) : DEFAULT_DEPOSIT_SCALE);
+};
+
+/**
  * Отбросить не заданные значения, чтобы они не перетирали уже установленные параметры.
  * Пригодится обёрткам над слоем (кнопкам, своим контроллерам): например, update(skipUndefinedParams({wind, settle}))
  * меняет только то, что действительно передали, а не заданное оставляет как было.
@@ -285,6 +379,68 @@ export const pickColorIndex = (palette) => {
 };
 
 /**
+ * Разрешить параметр settleOn в список селекторов и настройки оседания платформ:
+ * строка либо массив - только селекторы с настройками по умолчанию, объект - селекторы и настройки,
+ * всё остальное (undefined, null, false) - выключено.
+ *
+ * @param {string|string[]|SettleOnParams|null|undefined} value
+ *
+ * @returns {{selectors: string[], params: SettleOnParams}}
+ */
+export const resolveSettleOn = (value) => {
+	if (null === value || 'object' !== typeof value || Array.isArray(value)) {
+		return {selectors: resolveExclusionSelectors(value), params: {selectors: []}};
+	}
+
+	const selectors = resolveExclusionSelectors(value.selectors);
+
+	return {selectors, params: {...value, selectors}};
+};
+
+/**
+ * Пустой список платформ: значение по умолчанию, чтобы вызов на каждую частицу не выделял массив.
+ *
+ * @type {Platform<any>[]}
+ */
+const NO_PLATFORMS = [];
+
+/**
+ * Найти платформу, на которую частица села в этом кадре: из платформ, чей диапазон x содержит частицу,
+ * верхняя линия которой (top минус толщина покрова в колонке) пересечена частицей сверху вниз.
+ * Пересечение грани, а не касание точки: шаг кадра бывает достаточно велик, чтобы частица пролетела крышу насквозь.
+ *
+ * @template {Particle} T Частица вида.
+ * @param {number} previousY Положение частицы до смещения, px.
+ * @param {T} particle
+ * @param {Platform<T>[]} platforms Спокойные платформы кадра.
+ *
+ * @returns {Platform<T>|null} Верхняя из пересечённых платформ либо null - касания нет.
+ */
+export const findPlatformLanding = (previousY, particle, platforms) => {
+	/** @type {Platform<T>|null} */
+	let landing = null;
+
+	/** Высота крыши-кандидата: берём верхнюю из пересечённых. */
+	let landingLine = Number.POSITIVE_INFINITY;
+
+	for (const platform of platforms) {
+		if (particle.x < platform.left || particle.x > (platform.left + platform.width)) {
+			continue;
+		}
+
+		const line           = (platform.top - platform.surface.getHeight(particle.x - platform.left));
+		const previousBottom = (previousY + particle.radius);
+
+		if ((previousBottom <= line) && ((particle.y + particle.radius) >= line) && (line < landingLine)) {
+			landing     = platform;
+			landingLine = line;
+		}
+	}
+
+	return landing;
+};
+
+/**
  * Сместить падающую частицу на один кадр (падение, раскачивание, снос ветром) и завернуть за границы области,
  * чтобы осадки шли непрерывно. Нижняя граница — край экрана либо верх покрова (surface) в колонке частицы.
  * Пока появляются новые частицы, частица с покровом садится на него, как только её нижняя точка коснулась покрова,
@@ -292,6 +448,8 @@ export const pickColorIndex = (palette) => {
  * без покрова она уходит за край экрана целиком. Севшая (или ушедшая за край) частица возвращается наверх.
  * Если новые не появляются (осадки завершаются) — частица уходит за нижнюю границу целиком, ничего не оставляя
  * на тающем покрове, и покидает экран насовсем.
+ * Спокойные платформы (settleOn) - необязательный параметр: частица садится и на пересечённую сверху вниз крышу
+ * элемента, оставляя вклад на её покрове; при завершении осадок платформы не действуют.
  *
  * @template {Particle} T Частица вида: падающая снежинка, лист, пушинка.
  * @param {T} particle
@@ -301,10 +459,12 @@ export const pickColorIndex = (palette) => {
  * @param {number} height
  * @param {boolean} [isSpawning] Появляются ли новые частицы.
  * @param {FallSurface<T>|null} [surface] Покров, на который оседает частица; null — частица улетает за край экрана.
+ * @param {Platform<T>[]} [platforms] Спокойные платформы кадра (settleOn); по умолчанию - нет платформ.
  *
  * @returns {boolean} Осталась ли частица в потоке: false — улетела за нижнюю границу и не будет перерождена.
  */
-export const moveFallingParticle = (particle, deltaSeconds, wind, width, height, isSpawning = true, surface = null) => {
+export const moveFallingParticle = (particle, deltaSeconds, wind, width, height, isSpawning = true, surface = null, platforms = NO_PLATFORMS) => {
+	const previousY     = particle.y;
 	const previousPhase = particle.swayPhase;
 
 	particle.swayPhase = (previousPhase + (particle.swayFrequency * deltaSeconds));
@@ -315,24 +475,39 @@ export const moveFallingParticle = (particle, deltaSeconds, wind, width, height,
 	particle.x += ((wind * deltaSeconds) + swayOffset);
 	particle.y += (particle.speed * deltaSeconds);
 
-	// Низ области: край экрана, а с покровом — его верх в колонке частицы
-	const ground = (height - (null === surface ? 0 : surface.getHeight(particle.x)));
+	// Крыша элемента: частица садится на платформу, грань которой пересечена в этом кадре, - раньше земли
+	const landing = (true === isSpawning && 0 < platforms.length)
+		? findPlatformLanding(previousY, particle, platforms)
+		: null;
 
-	// Пока появляются новые частицы, частица с покровом садится на него в момент касания — нижней точкой
-	const isLanding = (null !== surface) && isSpawning && ((particle.y + particle.radius) >= ground);
+	if (null !== landing) {
+		// Посадку клэмпим к прямому участку крыши: в зоне скруглённого угла колонки нет
+		const localX = Math.min(Math.max((particle.x - landing.left), landing.radiusLeft), (landing.width - landing.radiusRight));
 
-	// Целиком за нижней границей: так частица уходит без покрова и при завершении осадков
-	const hasLeft = ((particle.y - particle.radius) > ground);
-
-	if (isLanding || hasLeft) {
-		if (false === isSpawning) {
-			return false;
-		}
-
-		// Частица села на покров — оставляет на нём свой вклад
-		surface?.deposit(particle.x, particle);
+		landing.surface.deposit(localX, particle);
 
 		particle.y = -particle.radius;
+	}
+	else {
+		// Низ области: край экрана, а с покровом — его верх в колонке частицы
+		const ground = (height - (null === surface ? 0 : surface.getHeight(particle.x)));
+
+		// Пока появляются новые частицы, частица с покровом садится на него в момент касания — нижней точкой
+		const isLanding = (null !== surface) && isSpawning && ((particle.y + particle.radius) >= ground);
+
+		// Целиком за нижней границей: так частица уходит без покрова и при завершении осадков
+		const hasLeft = ((particle.y - particle.radius) > ground);
+
+		if (isLanding || hasLeft) {
+			if (false === isSpawning) {
+				return false;
+			}
+
+			// Частица села на покров — оставляет на нём свой вклад
+			surface?.deposit(particle.x, particle);
+
+			particle.y = -particle.radius;
+		}
 	}
 
 	// Ушедшую за боковой край частицу переносим на противоположную сторону

@@ -26,6 +26,11 @@ export {MAX_COUNT, resolveOpacity, skipUndefinedParams} from './particle.js';
 /** @typedef {import('./particle.js').KindDefaults} KindDefaults */
 /** @typedef {import('./particle.js').FallDensity} FallDensity */
 /** @template T @typedef {import('./particle.js').FallSurface<T>} FallSurface */
+/** @typedef {import('./particle.js').SettleOnParams} SettleOnParams */
+/** @template T @typedef {import('./particle.js').Platform<T>} Platform */
+/** @typedef {import('./particle.js').ShakeOffParticle} ShakeOffParticle */
+/** @template T @typedef {import('./particle.js').Debris<T>} Debris */
+/** @template T @typedef {import('./platforms.js').PlatformTracker<T>} PlatformTracker */
 /** @typedef {import('./wind.js').WindRange} WindRange */
 /** @typedef {import('./wind.js').RandomWind} RandomWind */
 /** @typedef {import('./wind.js').RandomWindOptions} RandomWindOptions */

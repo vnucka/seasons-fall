@@ -1,6 +1,6 @@
 export function resolveSpriteSize(target: number): number;
 export function createSpriteAtlas(factory: SpriteFactory): SpriteAtlas;
-export function moveSpriteParticle(particle: SpriteParticle, deltaSeconds: number, wind: number, width: number, height: number, isSpawning?: boolean, surface?: FallSurface<SpriteParticle> | null): boolean;
+export function moveSpriteParticle(particle: SpriteParticle, deltaSeconds: number, wind: number, width: number, height: number, isSpawning?: boolean, surface?: FallSurface<SpriteParticle> | null, platforms?: import("./particle.js").Platform<SpriteParticle>[]): boolean;
 export function renderSprites(context: CanvasRenderingContext2D, particles: SpriteParticle[], palette: string[], atlas: SpriteAtlas, pixelRatio?: number, opacity?: number): void;
 export function createSpriteCarpet(width: number, params: import("./snowSurface.js").SettleParams, atlas: SpriteAtlas): FallSurface<SpriteParticle>;
 export function createSpriteFallKind({ id, defaults, density, sprites, motion, surface }: SpriteFallKindOptions): FallKind<SpriteParticle>;

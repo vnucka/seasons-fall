@@ -1,4 +1,4 @@
-/*! seasons-fall v1.5.0 - MIT License - Copyright (c) 2026 Александр Галюк - https://github.com/vnucka/seasons-fall */
+/*! seasons-fall v1.6.0 - MIT License - Copyright (c) 2026 Александр Галюк - https://github.com/vnucka/seasons-fall */
 "use strict";
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
@@ -57,87 +57,6 @@ __export(index_exports, {
 });
 module.exports = __toCommonJS(index_exports);
 
-// src/particle.js
-var DEFAULT_Z_INDEX = 1e3;
-var DEFAULT_SPEED_MULTIPLIER = 1;
-var DEFAULT_PIXEL_RATIO = 1;
-var MAX_PIXEL_RATIO = 2;
-var DEFAULT_FPS = 60;
-var MIN_FPS = 20;
-var MAX_FPS = 120;
-var DEFAULT_OPACITY = 1;
-var MAX_COUNT = 2e3;
-var hasDocument = () => {
-  return "undefined" !== typeof document && "undefined" !== typeof window;
-};
-var getRandom = (min, max) => {
-  return min + Math.random() * (max - min);
-};
-var resolveRange = (min, max) => {
-  return min <= max ? [min, max] : [max, min];
-};
-var resolveSpeedMultiplier = (multiplier) => {
-  const value = multiplier != null ? multiplier : DEFAULT_SPEED_MULTIPLIER;
-  return Number.isFinite(value) && 0 < value ? value : DEFAULT_SPEED_MULTIPLIER;
-};
-var resolvePixelRatio = (pixelRatio) => {
-  const value = pixelRatio != null ? pixelRatio : DEFAULT_PIXEL_RATIO;
-  return Number.isFinite(value) ? Math.min(Math.max(value, DEFAULT_PIXEL_RATIO), MAX_PIXEL_RATIO) : DEFAULT_PIXEL_RATIO;
-};
-var resolveFps = (fps) => {
-  const value = fps != null ? fps : DEFAULT_FPS;
-  return Number.isFinite(value) && 0 < value ? Math.min(Math.max(value, MIN_FPS), MAX_FPS) : DEFAULT_FPS;
-};
-var resolveOpacity = (opacity) => {
-  const value = opacity != null ? opacity : DEFAULT_OPACITY;
-  return Number.isFinite(value) ? Math.min(Math.max(value, 0), DEFAULT_OPACITY) : DEFAULT_OPACITY;
-};
-var skipUndefinedParams = (params) => {
-  const definedEntries = Object.entries(params).filter(([, value]) => void 0 !== value);
-  return Object.fromEntries(definedEntries);
-};
-var resolveCount = (count, width, height, density) => {
-  if (void 0 !== count) {
-    return Number.isFinite(count) ? Math.min(Math.max(0, Math.floor(count)), MAX_COUNT) : 0;
-  }
-  const autoCount = width * height / density.particleArea;
-  return Math.round(Math.min(density.maxCount, Math.max(density.minCount, autoCount)));
-};
-var resolveColorPalette = (color, defaultColor) => {
-  const source = void 0 === color ? defaultColor : color;
-  const palette = Array.isArray(source) ? source : [source];
-  if (0 < palette.length) {
-    return palette;
-  }
-  return Array.isArray(defaultColor) ? defaultColor : [defaultColor];
-};
-var pickColorIndex = (palette) => {
-  return Math.floor(Math.random() * palette.length);
-};
-var moveFallingParticle = (particle, deltaSeconds, wind, width, height, isSpawning = true, surface = null) => {
-  const previousPhase = particle.swayPhase;
-  particle.swayPhase = previousPhase + particle.swayFrequency * deltaSeconds;
-  const swayOffset = particle.swayAmplitude * (Math.sin(particle.swayPhase) - Math.sin(previousPhase));
-  particle.x += wind * deltaSeconds + swayOffset;
-  particle.y += particle.speed * deltaSeconds;
-  const ground = height - (null === surface ? 0 : surface.getHeight(particle.x));
-  const isLanding = null !== surface && isSpawning && particle.y + particle.radius >= ground;
-  const hasLeft = particle.y - particle.radius > ground;
-  if (isLanding || hasLeft) {
-    if (false === isSpawning) {
-      return false;
-    }
-    surface == null ? void 0 : surface.deposit(particle.x, particle);
-    particle.y = -particle.radius;
-  }
-  if (particle.x + particle.radius < 0) {
-    particle.x += width + 2 * particle.radius;
-  } else if (particle.x - particle.radius > width) {
-    particle.x -= width + 2 * particle.radius;
-  }
-  return true;
-};
-
 // src/exclusion.js
 var EXCLUSION_MARGIN = 1;
 var resolveExclusionSelectors = (selectors) => {
@@ -149,7 +68,7 @@ var resolveExclusionSelectors = (selectors) => {
   }
   return [];
 };
-var createExclusionTracker = (selectors) => {
+var createElementResolver = (selectors) => {
   let selectorList = resolveExclusionSelectors(selectors);
   let elements = null;
   let observer = null;
@@ -191,15 +110,32 @@ var createExclusionTracker = (selectors) => {
     invalidate();
     syncObserver();
   };
-  const getRects = (width, height) => {
+  const resolve = () => {
     if (0 === selectorList.length) {
       return [];
     }
     if (null === elements || elements.some((element) => false === element.isConnected)) {
       elements = resolveElements();
     }
+    return elements;
+  };
+  const destroy = () => {
+    selectorList = [];
+    observer == null ? void 0 : observer.disconnect();
+    observer = null;
+    elements = null;
+  };
+  return {
+    setSelectors,
+    resolve,
+    destroy
+  };
+};
+var createExclusionTracker = (selectors) => {
+  const resolver = createElementResolver(selectors);
+  const getRects = (width, height) => {
     const rects = [];
-    for (const element of elements) {
+    for (const element of resolver.resolve()) {
       const box = element.getBoundingClientRect();
       if (0 >= box.right - box.left || 0 >= box.bottom - box.top) {
         continue;
@@ -211,19 +147,350 @@ var createExclusionTracker = (selectors) => {
       if (0 >= right || 0 >= bottom || width <= left || height <= top) {
         continue;
       }
-      rects.push({ x: left, y: top, width: right - left, height: bottom - top });
+      rects.push({ x: left, y: top, width: right - left, height: bottom - top, element });
     }
     return rects;
   };
+  return {
+    setSelectors: resolver.setSelectors,
+    getRects,
+    destroy: resolver.destroy
+  };
+};
+
+// src/particle.js
+var DEFAULT_Z_INDEX = 1e3;
+var DEFAULT_SPEED_MULTIPLIER = 1;
+var DEFAULT_PIXEL_RATIO = 1;
+var MAX_PIXEL_RATIO = 2;
+var DEFAULT_FPS = 60;
+var MIN_FPS = 20;
+var MAX_FPS = 120;
+var DEFAULT_OPACITY = 1;
+var DEFAULT_DEPOSIT_SCALE = 1;
+var MAX_COUNT = 2e3;
+var hasDocument = () => {
+  return "undefined" !== typeof document && "undefined" !== typeof window;
+};
+var getRandom = (min, max) => {
+  return min + Math.random() * (max - min);
+};
+var resolveRange = (min, max) => {
+  return min <= max ? [min, max] : [max, min];
+};
+var resolveSpeedMultiplier = (multiplier) => {
+  const value = multiplier != null ? multiplier : DEFAULT_SPEED_MULTIPLIER;
+  return Number.isFinite(value) && 0 < value ? value : DEFAULT_SPEED_MULTIPLIER;
+};
+var resolvePixelRatio = (pixelRatio) => {
+  const value = pixelRatio != null ? pixelRatio : DEFAULT_PIXEL_RATIO;
+  return Number.isFinite(value) ? Math.min(Math.max(value, DEFAULT_PIXEL_RATIO), MAX_PIXEL_RATIO) : DEFAULT_PIXEL_RATIO;
+};
+var resolveFps = (fps) => {
+  const value = fps != null ? fps : DEFAULT_FPS;
+  return Number.isFinite(value) && 0 < value ? Math.min(Math.max(value, MIN_FPS), MAX_FPS) : DEFAULT_FPS;
+};
+var resolveOpacity = (opacity) => {
+  const value = opacity != null ? opacity : DEFAULT_OPACITY;
+  return Number.isFinite(value) ? Math.min(Math.max(value, 0), DEFAULT_OPACITY) : DEFAULT_OPACITY;
+};
+var resolveDepositScale = (scale) => {
+  const value = scale != null ? scale : DEFAULT_DEPOSIT_SCALE;
+  return Number.isFinite(value) ? Math.max(value, 0) : DEFAULT_DEPOSIT_SCALE;
+};
+var skipUndefinedParams = (params) => {
+  const definedEntries = Object.entries(params).filter(([, value]) => void 0 !== value);
+  return Object.fromEntries(definedEntries);
+};
+var resolveCount = (count, width, height, density) => {
+  if (void 0 !== count) {
+    return Number.isFinite(count) ? Math.min(Math.max(0, Math.floor(count)), MAX_COUNT) : 0;
+  }
+  const autoCount = width * height / density.particleArea;
+  return Math.round(Math.min(density.maxCount, Math.max(density.minCount, autoCount)));
+};
+var resolveColorPalette = (color, defaultColor) => {
+  const source = void 0 === color ? defaultColor : color;
+  const palette = Array.isArray(source) ? source : [source];
+  if (0 < palette.length) {
+    return palette;
+  }
+  return Array.isArray(defaultColor) ? defaultColor : [defaultColor];
+};
+var pickColorIndex = (palette) => {
+  return Math.floor(Math.random() * palette.length);
+};
+var resolveSettleOn = (value) => {
+  if (null === value || "object" !== typeof value || Array.isArray(value)) {
+    return { selectors: resolveExclusionSelectors(value), params: { selectors: [] } };
+  }
+  const selectors = resolveExclusionSelectors(value.selectors);
+  return { selectors, params: { ...value, selectors } };
+};
+var NO_PLATFORMS = [];
+var findPlatformLanding = (previousY, particle, platforms) => {
+  let landing = null;
+  let landingLine = Number.POSITIVE_INFINITY;
+  for (const platform of platforms) {
+    if (particle.x < platform.left || particle.x > platform.left + platform.width) {
+      continue;
+    }
+    const line = platform.top - platform.surface.getHeight(particle.x - platform.left);
+    const previousBottom = previousY + particle.radius;
+    if (previousBottom <= line && particle.y + particle.radius >= line && line < landingLine) {
+      landing = platform;
+      landingLine = line;
+    }
+  }
+  return landing;
+};
+var moveFallingParticle = (particle, deltaSeconds, wind, width, height, isSpawning = true, surface = null, platforms = NO_PLATFORMS) => {
+  const previousY = particle.y;
+  const previousPhase = particle.swayPhase;
+  particle.swayPhase = previousPhase + particle.swayFrequency * deltaSeconds;
+  const swayOffset = particle.swayAmplitude * (Math.sin(particle.swayPhase) - Math.sin(previousPhase));
+  particle.x += wind * deltaSeconds + swayOffset;
+  particle.y += particle.speed * deltaSeconds;
+  const landing = true === isSpawning && 0 < platforms.length ? findPlatformLanding(previousY, particle, platforms) : null;
+  if (null !== landing) {
+    const localX = Math.min(Math.max(particle.x - landing.left, landing.radiusLeft), landing.width - landing.radiusRight);
+    landing.surface.deposit(localX, particle);
+    particle.y = -particle.radius;
+  } else {
+    const ground = height - (null === surface ? 0 : surface.getHeight(particle.x));
+    const isLanding = null !== surface && isSpawning && particle.y + particle.radius >= ground;
+    const hasLeft = particle.y - particle.radius > ground;
+    if (isLanding || hasLeft) {
+      if (false === isSpawning) {
+        return false;
+      }
+      surface == null ? void 0 : surface.deposit(particle.x, particle);
+      particle.y = -particle.radius;
+    }
+  }
+  if (particle.x + particle.radius < 0) {
+    particle.x += width + 2 * particle.radius;
+  } else if (particle.x - particle.radius > width) {
+    particle.x -= width + 2 * particle.radius;
+  }
+  return true;
+};
+
+// src/platforms.js
+var MAX_PLATFORMS = 32;
+var PLATFORM_MAX_HEIGHT = 10;
+var ROOF_DEPOSIT_SCALE = 0.5;
+var PLATFORM_MELT_BALANCE = 1.2;
+var DEFAULT_CALM_SECONDS = 3;
+var CLIP_TOP = 0;
+var CORNER_SLOPE_REACH = 2;
+var resolveSurfaceParams = (params) => {
+  const { calmSeconds: _calmSeconds, selectors: _selectors, ...settleParams } = params;
+  return { maxHeight: PLATFORM_MAX_HEIGHT, depositScale: ROOF_DEPOSIT_SCALE, ...settleParams };
+};
+var traceRoofClip = (context, platform) => {
+  const { left, top, width, maxHeight } = platform;
+  const startLeft = left + platform.radiusLeft;
+  const startRight = left + width - platform.radiusRight;
+  const ceiling = CLIP_TOP;
+  const reach = Math.max(0, Math.min(CORNER_SLOPE_REACH * maxHeight, (startRight - startLeft) / 2));
+  context.moveTo(startLeft, top);
+  context.quadraticCurveTo(startLeft + reach / 2, top - maxHeight, startLeft + reach, top - maxHeight);
+  context.lineTo(startLeft + reach, ceiling);
+  context.lineTo(startRight - reach, ceiling);
+  context.lineTo(startRight - reach, top - maxHeight);
+  context.quadraticCurveTo(startRight - reach / 2, top - maxHeight, startRight, top);
+  context.closePath();
+};
+var takeShakeOff = (platform) => {
+  var _a, _b, _c;
+  const patches = (_c = (_b = (_a = platform.surface).shakeOff) == null ? void 0 : _b.call(_a)) != null ? _c : [];
+  return patches.filter((patch) => patch.x >= platform.radiusLeft && patch.x <= platform.width - platform.radiusRight);
+};
+var resolveCornerRadii = (element) => {
+  if ("function" !== typeof window.getComputedStyle) {
+    return [0, 0];
+  }
+  const style = window.getComputedStyle(element);
+  return [readRadiusPx(style == null ? void 0 : style.borderTopLeftRadius), readRadiusPx(style == null ? void 0 : style.borderTopRightRadius)];
+};
+var readRadiusPx = (value) => {
+  if ("string" !== typeof value) {
+    return 0;
+  }
+  const token = value.trim().split(/\s+/)[0];
+  return false === token.endsWith("px") ? 0 : Math.max(0, Number.parseFloat(token) || 0);
+};
+var holdsTop = (container, box) => {
+  return box.top > container.top && box.top < container.bottom && container.left < box.right && box.left < container.right;
+};
+var createPlatformTracker = ({ kind, settleOn }) => {
+  let resolved = resolveSettleOn(settleOn);
+  let calmSeconds = DEFAULT_CALM_SECONDS;
+  let surfaceParams = resolveSurfaceParams(resolved.params);
+  const resolver = createElementResolver(resolved.selectors);
+  const platforms = /* @__PURE__ */ new Map();
+  const applyParams = () => {
+    const rest = resolved.params.calmSeconds;
+    calmSeconds = void 0 !== rest && Number.isFinite(rest) && 0 <= rest ? rest : DEFAULT_CALM_SECONDS;
+    surfaceParams = resolveSurfaceParams(resolved.params);
+    for (const platform of platforms.values()) {
+      platform.surface.update(surfaceParams);
+      platform.maxHeight = surfaceParams.maxHeight;
+    }
+  };
+  applyParams();
+  const measureBoxes = (viewWidth, viewHeight) => {
+    const boxes = [];
+    for (const element of resolver.resolve()) {
+      const box = element.getBoundingClientRect();
+      if (0 >= box.right - box.left || 0 >= box.bottom - box.top) {
+        continue;
+      }
+      if (0 >= box.right || 0 >= box.bottom || viewWidth <= box.left || viewHeight <= box.top) {
+        continue;
+      }
+      const candidate = { left: box.left, top: box.top, right: box.right, bottom: box.bottom, element };
+      let isNested = false;
+      for (let index = boxes.length - 1; 0 <= index; index--) {
+        if (holdsTop(boxes[index], candidate)) {
+          isNested = true;
+        } else if (holdsTop(candidate, boxes[index])) {
+          boxes.splice(index, 1);
+        }
+      }
+      if (false === isNested && MAX_PLATFORMS > boxes.length) {
+        boxes.push(candidate);
+      }
+    }
+    return boxes;
+  };
+  const createPlatform = (box, now) => {
+    var _a, _b;
+    const left = Math.round(box.left);
+    const top = Math.round(box.top);
+    const width = Math.max(1, Math.round(box.right - box.left));
+    const surface = (_a = kind.createSurface) == null ? void 0 : _a.call(kind, width, surfaceParams);
+    if (null == surface) {
+      return null;
+    }
+    const [radiusLeft, radiusRight] = resolveCornerRadii(box.element);
+    const halfWidth = width / 2;
+    return {
+      left,
+      top,
+      width,
+      element: box.element,
+      maxHeight: surfaceParams.maxHeight,
+      // Скругление не бывает шире половины площадки: иначе прямого участка с колонками не остаётся
+      radiusLeft: Math.min(radiusLeft, halfWidth),
+      radiusRight: Math.min(radiusRight, halfWidth),
+      stableSince: now,
+      surface,
+      // Материал крыши может попросить свой баланс таяния: ковёр из крупных частиц тает по их приходу и на
+      // трекерском не успевает набраться; снег просит всегда трекеровский
+      meltBalance: (_b = surface.roofMeltBalance) != null ? _b : PLATFORM_MELT_BALANCE
+    };
+  };
+  const sync = (now, viewWidth, viewHeight) => {
+    const shakenOff = [];
+    const currentKeys = /* @__PURE__ */ new Set();
+    for (const box of measureBoxes(viewWidth, viewHeight)) {
+      const key = `${Math.round(box.left)},${Math.round(box.top)},${Math.max(1, Math.round(box.right - box.left))}`;
+      currentKeys.add(key);
+      const existing = platforms.get(key);
+      if (void 0 !== existing) {
+        existing.element = box.element;
+        continue;
+      }
+      const platform = createPlatform(box, now);
+      if (null !== platform) {
+        platforms.set(key, platform);
+      }
+    }
+    for (const [key, platform] of platforms) {
+      if (false === currentKeys.has(key)) {
+        shakenOff.push({ platform, patches: takeShakeOff(platform) });
+        platforms.delete(key);
+      }
+    }
+    return shakenOff;
+  };
+  const calm = (now) => {
+    const resting = [];
+    for (const platform of platforms.values()) {
+      if (now >= platform.stableSince + calmSeconds) {
+        resting.push(platform);
+      }
+    }
+    return resting;
+  };
+  const melt = (deltaSeconds, isFinishing) => {
+    for (const platform of platforms.values()) {
+      platform.surface.melt(deltaSeconds, isFinishing, platform.meltBalance);
+    }
+  };
+  const render = (context, palette, pixelRatio) => {
+    let drew = false;
+    for (const platform of platforms.values()) {
+      if (true === platform.surface.isEmpty()) {
+        continue;
+      }
+      drew = true;
+      const { left, top, width, maxHeight } = platform;
+      context.save();
+      context.beginPath();
+      traceRoofClip(context, platform);
+      context.clip();
+      context.translate(left, top - maxHeight);
+      platform.surface.render(context, width, maxHeight, palette, pixelRatio);
+      context.restore();
+    }
+    return drew;
+  };
+  const hasElement = (element) => {
+    for (const platform of platforms.values()) {
+      if (platform.element === element) {
+        return true;
+      }
+    }
+    return false;
+  };
+  const isEmpty = () => {
+    for (const platform of platforms.values()) {
+      if (false === platform.surface.isEmpty()) {
+        return false;
+      }
+    }
+    return true;
+  };
+  const setSettleOn = (value) => {
+    const next = resolveSettleOn(value);
+    const sameKeys = next.selectors.join("\n") === resolved.selectors.join("\n");
+    resolved = next;
+    resolver.setSelectors(next.selectors);
+    const shakenOff = [];
+    if (false === sameKeys) {
+      for (const platform of platforms.values()) {
+        shakenOff.push({ platform, patches: takeShakeOff(platform) });
+      }
+      platforms.clear();
+    }
+    applyParams();
+    return shakenOff;
+  };
   const destroy = () => {
-    selectorList = [];
-    observer == null ? void 0 : observer.disconnect();
-    observer = null;
-    elements = null;
+    platforms.clear();
+    resolver.destroy();
   };
   return {
-    setSelectors,
-    getRects,
+    sync,
+    calm,
+    melt,
+    render,
+    hasElement,
+    isEmpty,
+    setSettleOn,
     destroy
   };
 };
@@ -292,6 +559,10 @@ var FRAME_TIME_TOLERANCE_MS = 1;
 var WIND_GUST_FREQUENCY = 0.4;
 var WIND_CALM_RATIO = 0.5;
 var REDUCED_MOTION_QUERY = "(prefers-reduced-motion: reduce)";
+var SHAKE_BURST_SPEED = 80;
+var DEBRIS_TAU_SECONDS = 0.6;
+var MAX_DEBRIS_PER_SHAKE = 240;
+var MAX_DEBRIS = 600;
 var createFall = (kind, initialParams = {}, options = {}) => {
   let params = initialParams;
   let canvas = null;
@@ -299,6 +570,8 @@ var createFall = (kind, initialParams = {}, options = {}) => {
   let particles = [];
   let surface = null;
   let exclusion = null;
+  let platforms = null;
+  let debris = [];
   let width = 0;
   let height = 0;
   let pixelRatio = 1;
@@ -372,20 +645,34 @@ var createFall = (kind, initialParams = {}, options = {}) => {
     kind.renderParticles(context, particles, palette, pixelRatio, layerOpacity);
     context.globalAlpha = 1;
     surface == null ? void 0 : surface.render(context, width, height, palette, pixelRatio);
-    for (const rect of (_a = exclusion == null ? void 0 : exclusion.getRects(width, height)) != null ? _a : []) {
+    if (0 < debris.length) {
+      kind.renderParticles(context, debris, palette, pixelRatio, layerOpacity);
+      context.globalAlpha = 1;
+    }
+    const rects = (_a = exclusion == null ? void 0 : exclusion.getRects(width, height)) != null ? _a : [];
+    for (const rect of rects) {
       context.clearRect(rect.x, rect.y, rect.width, rect.height);
     }
+    if (null !== platforms) {
+      if (true === platforms.render(context, palette, pixelRatio)) {
+        for (const rect of rects) {
+          if (false === platforms.hasElement(rect.element)) {
+            context.clearRect(rect.x, rect.y, rect.width, rect.height);
+          }
+        }
+      }
+    }
   };
-  const moveParticles = (deltaSeconds, wind) => {
+  const moveParticles = (deltaSeconds, wind, resting) => {
     if (isSpawning) {
       for (const particle of particles) {
-        kind.moveParticle(particle, deltaSeconds, wind, width, height, true, surface);
+        kind.moveParticle(particle, deltaSeconds, wind, width, height, true, surface, resting);
       }
       return;
     }
     let aliveCount = 0;
     for (const particle of particles) {
-      const isAlive = kind.moveParticle(particle, deltaSeconds, wind, width, height, false, surface);
+      const isAlive = kind.moveParticle(particle, deltaSeconds, wind, width, height, false, surface, resting);
       if (isAlive) {
         particles[aliveCount] = particle;
         aliveCount++;
@@ -393,8 +680,52 @@ var createFall = (kind, initialParams = {}, options = {}) => {
     }
     particles.length = aliveCount;
   };
+  const shakeOff = (platform, patches) => {
+    const budget = Math.max(0, Math.min(MAX_DEBRIS_PER_SHAKE, MAX_DEBRIS - debris.length));
+    const step = Math.max(1, Math.ceil(patches.length / Math.max(1, budget)));
+    let taken = 0;
+    for (let index = 0; index < patches.length && taken < budget; index += step) {
+      const particle = Object.assign(kind.createParticle(width, height, params, false), patches[index], {
+        vx: getRandom(-1, 1) * SHAKE_BURST_SPEED,
+        vy: 0
+      });
+      particle.x += platform.left;
+      particle.y += platform.top;
+      debris.push(particle);
+      taken++;
+    }
+  };
+  const moveDebris = (deltaSeconds, wind, resting) => {
+    if (0 === debris.length) {
+      return;
+    }
+    const decay = Math.exp(-deltaSeconds / DEBRIS_TAU_SECONDS);
+    const alive = [];
+    for (const particle of debris) {
+      const previousY = particle.y;
+      particle.vx = particle.vx * decay;
+      particle.vy = particle.vy * decay;
+      particle.x += particle.vx * deltaSeconds;
+      particle.y += particle.vy * deltaSeconds;
+      const isInside = kind.moveParticle(particle, deltaSeconds, wind, width, height, false, null);
+      const landing = 0 < resting.length ? findPlatformLanding(previousY, particle, resting) : null;
+      if (null !== landing) {
+        const localX = Math.min(Math.max(particle.x - landing.left, landing.radiusLeft), landing.width - landing.radiusRight);
+        landing.surface.deposit(localX, particle);
+        continue;
+      }
+      if (null !== surface && particle.y + particle.radius >= height - surface.getHeight(particle.x)) {
+        surface.deposit(particle.x, particle);
+        continue;
+      }
+      if (true === isInside) {
+        alive.push(particle);
+      }
+    }
+    debris = alive;
+  };
   const isFallGone = () => {
-    return 0 === particles.length && (null === surface || surface.isEmpty());
+    return 0 === particles.length && 0 === debris.length && (null === surface || surface.isEmpty()) && (null === platforms || platforms.isEmpty());
   };
   const handleFrame = (now) => {
     rafId = requestAnimationFrame(handleFrame);
@@ -410,8 +741,17 @@ var createFall = (kind, initialParams = {}, options = {}) => {
     const deltaSeconds = null === lastTime ? 0 : Math.min((now - lastTime) / 1e3, MAX_DELTA_SECONDS);
     lastTime = now;
     elapsedSeconds += deltaSeconds;
-    moveParticles(deltaSeconds * getSpeedMultiplier(), getWind(deltaSeconds));
+    if (null !== platforms) {
+      for (const shaken of platforms.sync(elapsedSeconds, width, height)) {
+        shakeOff(shaken.platform, shaken.patches);
+      }
+    }
+    const resting = null === platforms ? [] : platforms.calm(elapsedSeconds);
+    const wind = getWind(deltaSeconds);
+    moveParticles(deltaSeconds * getSpeedMultiplier(), wind, resting);
+    moveDebris(deltaSeconds * getSpeedMultiplier(), wind, resting);
     surface == null ? void 0 : surface.melt(deltaSeconds, false === isSpawning);
+    platforms == null ? void 0 : platforms.melt(deltaSeconds, false === isSpawning);
     if (false === isSpawning && isFallGone()) {
       completeFinish();
       return;
@@ -535,6 +875,7 @@ var createFall = (kind, initialParams = {}, options = {}) => {
       return;
     }
     exclusion = createExclusionTracker(params.exclude);
+    platforms = createPlatformTracker({ kind, settleOn: params.settleOn });
     syncSurface();
     isSpawning = true;
     syncCount();
@@ -553,9 +894,12 @@ var createFall = (kind, initialParams = {}, options = {}) => {
     removeListeners();
     unmountCanvas();
     exclusion == null ? void 0 : exclusion.destroy();
+    platforms == null ? void 0 : platforms.destroy();
     particles = [];
     surface = null;
     exclusion = null;
+    platforms = null;
+    debris = [];
     isPaused = false;
     isSpawning = false;
     elapsedSeconds = 0;
@@ -586,6 +930,7 @@ var createFall = (kind, initialParams = {}, options = {}) => {
     runLoop();
   };
   const update = (newParams) => {
+    var _a;
     params = { ...params, ...skipUndefinedParams(newParams) };
     if (null === canvas) {
       return;
@@ -595,6 +940,11 @@ var createFall = (kind, initialParams = {}, options = {}) => {
     }
     if (void 0 !== newParams.exclude) {
       exclusion == null ? void 0 : exclusion.setSelectors(params.exclude);
+    }
+    if (void 0 !== newParams.settleOn) {
+      for (const shaken of (_a = platforms == null ? void 0 : platforms.setSettleOn(params.settleOn)) != null ? _a : []) {
+        shakeOff(shaken.platform, shaken.patches);
+      }
     }
     if (void 0 !== newParams.pixelRatio) {
       resize();
@@ -680,6 +1030,11 @@ var INFLOW_TAU_SECONDS = 5;
 var FINISH_MELT_SECONDS = 30;
 var DEPTH_ALPHA = 0.12;
 var DEPOSIT_UNIT_AREA = DEPOSIT_SIGMA * Math.sqrt(2 * Math.PI);
+var SHAKE_STEP = 4;
+var SHAKE_MIN_HEIGHT = 0.5;
+var SHAKE_RADIUS_GAIN = 0.3;
+var SHAKE_RADIUS_MIN = 0.6;
+var SHAKE_RADIUS_MAX = 2;
 var DEPOSIT_SPREAD = Math.ceil(DEPOSIT_SIGMA * 2.5);
 var createSnowSurface = (width, params = {}) => {
   var _a;
@@ -687,6 +1042,7 @@ var createSnowSurface = (width, params = {}) => {
   let meltRate = void 0 === params.meltRate ? null : Math.max(0, params.meltRate);
   let color = void 0 === params.color ? null : params.color;
   let opacity = resolveOpacity(params.opacity);
+  let depositScale = resolveDepositScale(params.depositScale);
   let heights = new Float32Array(Math.max(1, Math.round(width)));
   let inflow = 0;
   let pendingArea = 0;
@@ -702,12 +1058,13 @@ var createSnowSurface = (width, params = {}) => {
     if (0 >= maxHeight) {
       return;
     }
+    const gain = size * DEPOSIT_GAIN * depositScale;
     const center = getColumn(x);
     const feedback = DEPOSIT_FEEDBACK * (heights[center] / maxHeight);
-    const amplitude = size * DEPOSIT_GAIN * (1 + feedback);
+    const amplitude = gain * (1 + feedback);
     const from = Math.max(0, center - DEPOSIT_SPREAD);
     const to = Math.min(heights.length - 1, center + DEPOSIT_SPREAD);
-    pendingArea += size * DEPOSIT_GAIN * DEPOSIT_UNIT_AREA;
+    pendingArea += gain * DEPOSIT_UNIT_AREA;
     for (let column = from; column <= to; column++) {
       const distance = (column - center) / DEPOSIT_SIGMA;
       const room = Math.max(0, 1 - heights[column] / maxHeight);
@@ -720,6 +1077,7 @@ var createSnowSurface = (width, params = {}) => {
     meltRate = void 0 === newParams.meltRate ? null : Math.max(0, newParams.meltRate);
     color = void 0 === newParams.color ? null : newParams.color;
     opacity = resolveOpacity(newParams.opacity);
+    depositScale = resolveDepositScale(newParams.depositScale);
     depthGradient = null;
     depthGradientHeight = -1;
   };
@@ -750,6 +1108,24 @@ var createSnowSurface = (width, params = {}) => {
       }
     }
     return true;
+  };
+  const shakeOff = () => {
+    const patches = [];
+    for (let column = 0; column < heights.length; column += SHAKE_STEP) {
+      const height = heights[column];
+      if (SHAKE_MIN_HEIGHT > height) {
+        continue;
+      }
+      patches.push({
+        x: column,
+        y: -height / 2,
+        radius: Math.min(SHAKE_RADIUS_MAX, Math.max(SHAKE_RADIUS_MIN, height * SHAKE_RADIUS_GAIN)),
+        opacity: 1
+      });
+    }
+    heights.fill(0);
+    pendingArea = 0;
+    return patches;
   };
   const ensureDepthGradient = (context, height) => {
     if (null === depthGradient || height !== depthGradientHeight) {
@@ -797,7 +1173,8 @@ var createSnowSurface = (width, params = {}) => {
     sink,
     render,
     isEmpty,
-    resize
+    resize,
+    shakeOff
   };
 };
 
@@ -859,18 +1236,65 @@ var createSnowFall = (params = {}, options = {}) => {
 var DEFAULT_MAX_HEIGHT2 = 24;
 var DEFAULT_MELT_RATE = 0.04;
 var CARPET_MELT_BALANCE = 1.1;
+var ROOF_MELT_BALANCE = 0.5;
 var FADE_HEIGHT = 2;
+var ARRIVAL_SECONDS = 0.3;
+var TOUCH_SINK = 0.5;
+var resolveLyingRotation = (rotation, maxTilt) => {
+  const lying = Math.PI / 2 + getRandom(-maxTilt, maxTilt);
+  return lying + Math.round((rotation - lying) / Math.PI) * Math.PI;
+};
 var MAX_SETTLED = 1e3;
 var resolveCarpetParams = (params) => {
   var _a;
   return {
     maxHeight: Math.max(0, (_a = params.maxHeight) != null ? _a : DEFAULT_MAX_HEIGHT2),
-    meltRate: void 0 === params.meltRate || null === params.meltRate ? null : Math.max(0, params.meltRate)
+    meltRate: void 0 === params.meltRate || null === params.meltRate ? null : Math.max(0, params.meltRate),
+    depositScale: resolveDepositScale(params.depositScale)
   };
+};
+var createArrival = (fields, from, speed) => {
+  var _a;
+  const to = {};
+  const rates = {};
+  for (const field in from) {
+    if (Number.isFinite(from[field]) && Number.isFinite(fields[field])) {
+      to[field] = fields[field];
+      rates[field] = (_a = speed == null ? void 0 : speed[field]) != null ? _a : 0;
+    }
+  }
+  return 0 === Object.keys(to).length ? null : { from, speed: rates, to, left: ARRIVAL_SECONDS };
+};
+var animateArrivals = (settled, deltaSeconds) => {
+  for (const record of settled) {
+    const transition = record.transition;
+    if (null === transition) {
+      continue;
+    }
+    transition.left = Math.max(0, transition.left - deltaSeconds);
+    const pose = (
+      /** @type {Object.<string, number>} */
+      /** @type {unknown} */
+      record
+    );
+    if (0 === transition.left) {
+      Object.assign(pose, transition.to);
+      record.transition = null;
+      continue;
+    }
+    const { from, speed, to } = transition;
+    const p = 1 - transition.left / ARRIVAL_SECONDS;
+    const hFrom = (2 * p - 3) * (p * p) + 1;
+    const hSpeed = ((p - 2) * p + 1) * p;
+    const hTo = (3 - 2 * p) * (p * p);
+    for (const field in to) {
+      pose[field] = hFrom * from[field] + hSpeed * ARRIVAL_SECONDS * speed[field] + hTo * to[field];
+    }
+  }
 };
 var createCarpet = (width, params, options) => {
   const { depositSize, settle, draw } = options;
-  let { maxHeight, meltRate } = resolveCarpetParams(params);
+  let { maxHeight, meltRate, depositScale } = resolveCarpetParams(params);
   let color = void 0 === params.color ? null : params.color;
   let opacity = resolveOpacity(params.opacity);
   const cover = createSnowSurface(width, { maxHeight, meltRate: null === meltRate ? void 0 : meltRate });
@@ -915,23 +1339,57 @@ var createCarpet = (width, params, options) => {
       return;
     }
     const before = cover.getHeight(x);
-    cover.deposit(x, depositSize);
+    const contribution = depositSize * depositScale;
+    cover.deposit(x, contribution);
     const top = cover.getHeight(x);
-    compact(columnOf(x), depositSize - (top - before));
-    const fields = settle(particle);
-    settled.push({ x, y: 0, top, opacity: fields.baseOpacity, ...fields });
+    compact(columnOf(x), contribution - (top - before));
+    const { from, fromSpeed, ...fields } = settle(particle);
+    const transition = void 0 === from ? null : createArrival(
+      /** @type {Object.<string, number>} */
+      /** @type {unknown} */
+      fields,
+      from,
+      fromSpeed
+    );
+    const record = {
+      x,
+      y: 0,
+      top,
+      fadeHeight: Math.min(FADE_HEIGHT, top),
+      opacity: fields.baseOpacity,
+      transition,
+      ...fields
+    };
+    if (null !== transition) {
+      const pose = (
+        /** @type {Object.<string, number>} */
+        /** @type {unknown} */
+        record
+      );
+      for (const field in transition.to) {
+        pose[field] = transition.from[field];
+      }
+    }
+    settled.push(
+      /** @type {CarpetRecord<Fields>} */
+      /** @type {unknown} */
+      record
+    );
     if (MAX_SETTLED < settled.length) {
       compactThickest();
     }
   };
   const update = (newParams) => {
-    ({ maxHeight, meltRate } = resolveCarpetParams(newParams));
+    ({ maxHeight, meltRate, depositScale } = resolveCarpetParams(newParams));
     cover.update({ maxHeight, meltRate: null === meltRate ? void 0 : meltRate });
     color = void 0 === newParams.color ? null : newParams.color;
     opacity = resolveOpacity(newParams.opacity);
   };
-  const melt = (deltaSeconds, isFinishing) => {
-    let amount = cover.melt(deltaSeconds, isFinishing, CARPET_MELT_BALANCE);
+  const melt = (deltaSeconds, isFinishing, balance = CARPET_MELT_BALANCE) => {
+    if (0 < settled.length) {
+      animateArrivals(settled, deltaSeconds);
+    }
+    let amount = cover.melt(deltaSeconds, isFinishing, balance);
     if (null === meltRate) {
       const minimum = DEFAULT_MELT_RATE * deltaSeconds;
       if (minimum > amount) {
@@ -963,7 +1421,7 @@ var createCarpet = (width, params, options) => {
         continue;
       }
       record.y = layerHeight - record.top - record.size * record.groundSink;
-      record.opacity = record.baseOpacity * Math.min(1, Math.max(0, record.top / FADE_HEIGHT));
+      record.opacity = record.baseOpacity * Math.min(1, Math.max(0, record.top / (record.fadeHeight || FADE_HEIGHT)));
       draw(context, record, paint);
     }
   };
@@ -971,14 +1429,28 @@ var createCarpet = (width, params, options) => {
     cover.resize(newWidth);
     settled = settled.filter((record) => record.x < newWidth);
   };
+  const shakeOff = () => {
+    const patches = settled.map(({ transition, ...record }) => ({
+      ...record,
+      y: -record.top,
+      radius: record.size / 2,
+      opacity: record.baseOpacity
+    }));
+    cover.shakeOff();
+    settled = [];
+    return patches;
+  };
   return {
     getHeight: cover.getHeight,
     deposit,
     update,
     melt,
+    // Крыше трекер передаст не свой, а этот баланс: иначе крупные редкие частицы топит сразу после посадки
+    roofMeltBalance: ROOF_MELT_BALANCE,
     render,
     isEmpty: cover.isEmpty,
-    resize
+    resize,
+    shakeOff
   };
 };
 
@@ -1066,11 +1538,11 @@ var createShapeParticleFactory = ({ defaults, shapes, motion = {} }) => {
     };
   };
 };
-var moveShapeParticle = (particle, deltaSeconds, wind, width, height, isSpawning = true, surface = null) => {
+var moveShapeParticle = (particle, deltaSeconds, wind, width, height, isSpawning = true, surface = null, platforms = []) => {
   particle.rotation = particle.rotation + particle.rotationSpeed * deltaSeconds;
   particle.flipPhase = particle.flipPhase + particle.flipFrequency * deltaSeconds;
   particle.flip = Math.cos(particle.flipPhase);
-  return moveFallingParticle(particle, deltaSeconds, wind, width, height, isSpawning, surface);
+  return moveFallingParticle(particle, deltaSeconds, wind, width, height, isSpawning, surface, platforms);
 };
 var drawShape = (context, shape, color, tracers, opacity = 1, minFlipWidth = DEFAULT_MIN_FLIP_WIDTH) => {
   const flipWidth = minFlipWidth + (1 - minFlipWidth) * Math.abs(shape.flip);
@@ -1109,15 +1581,23 @@ var getShapePath = (tracer) => {
 var createShapeCarpet = (width, params, tracers) => {
   const options = {
     depositSize: SHAPE_DEPOSIT_SIZE,
-    // Лежит горизонтально, с небольшим наклоном в любую сторону, плашмя любой стороной к зрителю
+    // Поза покоя продолжает посадочную: в момент касания ковра частица не «щёлкает» в случайную позу, а мягко
+    // доваливается до неё за доезд (createCarpet transition)
     settle: (particle) => ({
       size: particle.size,
       shape: particle.shape,
       colorIndex: particle.colorIndex,
       baseOpacity: particle.opacity,
       groundSink: GROUND_SINK,
-      rotation: Math.PI / 2 + getRandom(-MAX_GROUND_TILT, MAX_GROUND_TILT),
-      flip: (0.5 > Math.random() ? 1 : -1) * getRandom(MIN_LYING_FLIP, 1)
+      // Горизонтально, с небольшим наклоном в любую сторону; вершиной влево или вправо - как ближе к посадочной
+      // позе, чтобы доваливаться меньше чем на четверть оборота
+      rotation: resolveLyingRotation(particle.rotation, MAX_GROUND_TILT),
+      // Плашмя, той стороной, какой частица была повёрнута в момент касания
+      flip: (particle.flip < 0 ? -1 : 1) * getRandom(MIN_LYING_FLIP, 1),
+      // Касание: центр в радиусе над ковром; переворот и утопленность едут до покоя без своей скорости
+      from: { rotation: particle.rotation, flip: particle.flip, groundSink: TOUCH_SINK },
+      // Вращение в касании - как у падающего листа: доезд гасит его плавно, без рывка
+      fromSpeed: { rotation: particle.rotationSpeed }
     }),
     // Прозрачность частицы (с таянием у земли) и ковра перемножаются внутри drawShape
     draw: (context, record, paint) => drawShape(context, record, null === paint.color ? paint.palette[record.colorIndex % paint.palette.length] : paint.color, tracers, paint.opacity)
@@ -1544,9 +2024,9 @@ var createSpriteParticleFactory = ({ defaults, motion }) => {
     };
   };
 };
-var moveSpriteParticle = (particle, deltaSeconds, wind, width, height, isSpawning = true, surface = null) => {
+var moveSpriteParticle = (particle, deltaSeconds, wind, width, height, isSpawning = true, surface = null, platforms = []) => {
   particle.rotation = particle.rotation + particle.rotationSpeed * deltaSeconds;
-  return moveFallingParticle(particle, deltaSeconds, wind, width, height, isSpawning, surface);
+  return moveFallingParticle(particle, deltaSeconds, wind, width, height, isSpawning, surface, platforms);
 };
 var renderSprites = (context, particles, palette, atlas, pixelRatio = 1, opacity = 1) => {
   for (const particle of particles) {
@@ -1578,14 +2058,19 @@ var CARPET_MAX_TILT = 0.5;
 var createSpriteCarpet = (width, params, atlas) => {
   const options = {
     depositSize: CARPET_DEPOSIT_SIZE,
-    // Лежит набок, ворсом в любую из сторон, с небольшим наклоном - как лежащий лист
+    // Лежит горизонтально, с небольшим наклоном в любую сторону - как лежащий лист; вершиной влево или вправо -
+    // как ближе к посадочной позе, чтобы доваливаться меньше чем на четверть оборота. Поза покоя продолжает
+    // посадочную: картинка не «щёлкает» в случайную, а мягко доваливается за доезд (createCarpet transition)
     settle: (particle) => ({
       size: particle.radius * 2,
       colorIndex: particle.colorIndex,
       spritePick: particle.spritePick,
       baseOpacity: particle.opacity,
       groundSink: CARPET_GROUND_SINK,
-      rotation: (0.5 > Math.random() ? 1 : -1) * (Math.PI / 2 + getRandom(-CARPET_MAX_TILT, CARPET_MAX_TILT))
+      rotation: resolveLyingRotation(particle.rotation, CARPET_MAX_TILT),
+      // Касание: центр в радиусе над ковром; вращение в касании - как у падающей частицы, доезд гасит его плавно
+      from: { rotation: particle.rotation, groundSink: TOUCH_SINK },
+      fromSpeed: { rotation: particle.rotationSpeed }
     }),
     // Цвет ковра задать нельзя: частицы рисуются своими картинками, они не перекрашиваются
     draw: (context, record, paint) => {

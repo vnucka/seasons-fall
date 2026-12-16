@@ -86,6 +86,38 @@ describe('snow surface', () => {
 			expect(surface.isEmpty()).toBe(true);
 			expect(surface.getHeight(50)).toBe(0);
 		});
+
+		test('depositScale shrinks the flake contribution: half-scale mound is half as tall', () => {
+			const full = createSnowSurface(100, {meltRate: 0});
+			const roof = createSnowSurface(100, {meltRate: 0, depositScale: 0.5});
+
+			full.deposit(50, 2);
+			roof.deposit(50, 2);
+
+			// Тонкой крыше бугорок вдвое мельче: радиус 2 × коэффициент 1.5 × масштаб 0.5
+			expect(roof.getHeight(50)).toBeCloseTo(1.5, 5);
+		});
+
+		test('Zero depositScale takes no snow', () => {
+			const sealed = createSnowSurface(100, {depositScale: 0});
+
+			sealed.deposit(50, 2);
+
+			expect(sealed.isEmpty()).toBe(true);
+		});
+
+		test('Automatic melt follows the scaled inflow: a half-scale cover melts half as fast', () => {
+			const full = createSnowSurface(100);
+			const roof = createSnowSurface(100, {depositScale: 0.5});
+
+			for (let i = 0; i < 20; i++) {
+				full.deposit(50, 2);
+				roof.deposit(50, 2);
+			}
+
+			// Приход и таяние считаем от одного вклада: при половинном вкладе и тает вдвое медленнее
+			expect(roof.melt(1, false)).toBeCloseTo(0.5 * full.melt(1, false), 5);
+		});
 	});
 
 	describe('melt', () => {
@@ -192,6 +224,23 @@ describe('snow surface', () => {
 			// Таяние снова адаптивное: одна посадка даёт куда меньше 2 px/с (с явными 2 px/с осталось бы 1)
 			expect(rateReset.getHeight(50)).toBeGreaterThan(2.5);
 			expect(rateReset.getHeight(50)).toBeLessThan(3);
+		});
+
+		test('Switches the deposit scale on the fly', () => {
+			const surface = createSnowSurface(100, {meltRate: 0, depositScale: 0.5});
+
+			surface.deposit(50, 2);
+
+			expect(surface.getHeight(50)).toBeCloseTo(1.5, 5);
+
+			surface.update({depositScale: 1});
+
+			const before = surface.getHeight(50);
+
+			surface.deposit(50, 2);
+
+			// Вклад снова обычный: прирост на полной силе (ещё и с обратной связью), больше удвоенного первого бугорка
+			expect(surface.getHeight(50) - before).toBeGreaterThan(2 * before);
 		});
 	});
 
@@ -355,5 +404,64 @@ describe('snow surface', () => {
 		}
 
 		expect(surface.isEmpty()).toBe(true);
+	});
+
+	describe('shakeOff', () => {
+		test('Hands the snow over as particle patches and empties the cover', () => {
+			const surface = createSnowSurface(100);
+
+			for (let column = 0; column < 100; column += 4) {
+				surface.deposit(column, 20);
+			}
+
+			const patches = surface.shakeOff();
+
+			// Часть отдаётся на каждые 4 px колонки: сугроб шириной 100 px - 25 частиц (колонки 0…96)
+			expect(patches).toHaveLength(25);
+			// Крошка мельче падающих снежинок: радиус не больше 2 даже у высокого сугроба
+			expect(patches[0]).toMatchObject({x: 0, radius: 2});
+			// y - от верха платформы вверх, т.е. отрицательный: середина толщины колонки
+			expect(patches[0].y).toBeLessThan(0);
+
+			expect(surface.isEmpty()).toBe(true);
+			expect(surface.getHeight(50)).toBe(0);
+		});
+
+		test('Thin spots give nothing: only columns past the minimum height shake off', () => {
+			const surface = createSnowSurface(100);
+
+			// Одна мелкая снежинка - бугорок ниже порога, стряхивать нечего
+			surface.deposit(50, 0.05);
+
+			expect(surface.shakeOff()).toEqual([]);
+
+			for (let i = 0; i < 200; i++) {
+				surface.deposit(50, 5);
+			}
+
+			const patches = surface.shakeOff();
+
+			expect(0 < patches.length).toBe(true);
+			expect(patches.every((patch) => (0 > patch.y))).toBe(true);
+		});
+
+		test('Radius follows the column thickness and stays finer than the falling flakes', () => {
+			const thin = createSnowSurface(64);
+			const deep = createSnowSurface(64);
+
+			thin.deposit(0, 3);
+
+			for (let i = 0; i < 400; i++) {
+				deep.deposit(0, 40);
+			}
+
+			const thinRadius = thin.shakeOff()[0]?.radius;
+			const deepRadius = deep.shakeOff()[0].radius;
+
+			// Толстый сугроб даёт более крупные частицы, но стрях - крошка мельче падающих снежинок (радиус 1…3)
+			expect(thinRadius).toBeGreaterThanOrEqual(0.6);
+			expect(thinRadius).toBeLessThan(deepRadius);
+			expect(deepRadius).toBe(2);
+		});
 	});
 });
